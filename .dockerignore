@@ -1,0 +1,10 @@
+**/node_modules
+**/dist
+.cache
+.git
+.env
+.env.*
+!.env.example
+docs
+verification
+coverage
