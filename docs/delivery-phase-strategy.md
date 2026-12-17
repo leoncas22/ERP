@@ -1,0 +1,380 @@
+# STOCKWISE — Delivery Phase Strategy
+
+| Field | Value |
+|---|---|
+| Document | Delivery Phase Strategy (planning and implementation governance) |
+| Version | 1.1 — APPROVED by the Product Owner (2026-12-17), with the decisions in §8.1 and §8.2 |
+| Date | 2026-12-17 |
+| Source | Product Owner direction of 2026-12-16 ("strict Phase-by-Phase Development Strategy"). Refines [PRD §17 Release Phasing](02-prd.md#17-release-phasing-retained-detailed-in-deliverable-12) |
+| Baseline | [PRD v1.2](02-prd.md) · [08 System Architecture (proposed)](08-system-architecture.md) · [Traceability matrix](traceability-matrix.md) |
+| Detailed phase map | **Reserved for Deliverable 12** (Implementation Roadmap). This document fixes the phase structure, gates and protocol; 12 fixes the per-subphase requirement allocation, acceptance criteria and estimates |
+| Status of work | **P0.1 is authorized and in progress** (§2.3). P0.2 and later subphases are gated by §2.3. No subphase starts without explicit PO approval |
+
+---
+
+## 1. Principles
+
+1. **One phase at a time.** Every planning phase and implementation subphase has a defined scope, a written plan, measurable acceptance criteria, tests, verification gates and **explicit Product Owner approval before the next one starts**.
+2. **Completion is evidence, not compilation.** A phase is complete only when every acceptance criterion passes and the phase report shows the evidence. One failed criterion means the phase is not complete.
+3. **Approved scope only.** Work follows the approved PRD, the functional requirements and the traceability matrix. Business rules are never removed or weakened. Scope changes require PO approval.
+4. **Architecture is fixed by ADR.** The modular monolith (ADR-001) and the other accepted ADRs stay in force unless a new ADR is approved.
+5. **The monochrome UI is mandatory** in every phase (PRD §11, 07).
+6. **Do not over-document.** Planning deliverables contain what implementation needs to be correct and reviewable, and no more.
+
+---
+
+## 2. Planning phases (A0–A4)
+
+### 2.1 Phase list
+
+| Phase | Deliverable | Output | Status (2026-12-17) | Approval gate |
+|---|---|---|---|---|
+| **A0** | 08 — System Architecture (finalize) | [08-system-architecture.md](08-system-architecture.md), [ADR-001…012](architecture-decisions/README.md) | AI-01…AI-05 **decided** on 2026-12-17 (§8.2). The proposed technology choices are in use for P0.1. Formal acceptance of 08 and the ADRs is still pending | PO approves 08 and its issue resolutions; ADRs move to *Accepted* |
+| **A1** | 09 — Database Design | Logical/physical data model per module schema, keys, constraints, RLS policies, roles and grants, partitioning, migration conventions | Not started (not authorized) | PO approval |
+| **A2** | 10 — API Specification | Resource and command catalog, request/response contracts, error codes, idempotency, pagination, versioning, session/CSRF conventions | Not started (not authorized) | PO approval |
+| **A3** | 11 — Security and Non-Functional Requirements | Concrete values and test criteria (timeouts, lifetimes, limits, parameters, latency targets, ASVS mapping) | Not started (not authorized) | PO approval. The **P0-critical subset** (§2.4) may be approved first |
+| **A4** | 12 — Implementation Roadmap | **Detailed implementation phase map**: per-subphase requirement allocation, acceptance criteria, test plan, dependencies, estimates, environment build-out, version pinning, vendor selection | Not started (not authorized) | PO approval |
+
+### 2.2 Order
+
+A0 → A1 → A2 → A3 → A4, each stopping for approval. A3 and A4 may overlap with each other once A2 is approved, if the PO authorizes it, because neither changes the data model or API contracts.
+
+### 2.3 Entry gates (revised 2026-12-17)
+
+**P0.1 gate: met.** The PO authorized P0.1 on 2026-12-17. P0.1 is limited to the repository, tooling, the app shell, the development environment, database connectivity, and basic health and readiness checks. P0.1 **must not** implement any of the following:
+- business database schema;
+- tenant authorization;
+- authentication or MFA;
+- RBAC;
+- inventory, purchasing or sales logic.
+
+**P0.2…P0.5 gate.** Before a subphase implements the functionality listed here, these conditions must hold:
+
+| # | Condition |
+|---|---|
+| E-1 | AI-01…AI-05 decided. **Met on 2026-12-17** (§8.2) |
+| E-2 | The Deliverable 09 sections the subphase needs are approved |
+| E-3 | The Deliverable 10 catalog plus detailed P0 contracts are approved (DC-14) |
+| E-4 | The final values of the P0-critical security decisions (§2.4) are documented and approved before the affected authentication or security feature is built (DC-12) |
+| E-5 | The Deliverable 12 P0–P4 structure and the detailed P0 section are approved (DC-11) |
+| E-6 | `origin` is configured before P0.1 counts as published and before P0.2 completes (DC-10) |
+| E-7 | Explicit PO instruction to begin the subphase |
+
+### 2.4 P0-critical security decisions (proposed A3 subset)
+
+These values are needed to build and test P0.1–P0.5. All other Deliverable 11 values may follow before the phase that needs them.
+
+| Area | Decisions |
+|---|---|
+| Sessions | Access-token lifetime, refresh-token lifetime, idle timeout, absolute timeout, step-up MFA window, cookie attributes, CSRF mechanism (ADR-006) |
+| Passwords | argon2id parameters, minimum length and composition policy, breached-password source (08 AI-05), throttling and lockout thresholds (NIST SP 800-63B aligned) |
+| MFA | TOTP parameters (period, digits, allowed drift), recovery-code format, TOTP-secret encryption key management and rotation |
+| Links and tokens | Invitation lifetime, password-reset link lifetime, MFA-reset request expiry |
+| Rate limits | Authentication, MFA verification and recovery, Path T/P reset endpoints |
+| Data protection | Initial classification catalog (SECRET / RESTRICTED / CONFIDENTIAL / INTERNAL) for P0 entities, audit allow-lists, log redaction paths |
+| Support access | Maximum duration (≤ 24 h, already fixed), banner and revocation behavior |
+| Platform | Secrets handling in local, CI and staging; TLS settings for local and staging |
+| Cookies and browser | HttpOnly, Secure and SameSite policy per cookie; CSRF protection for cookie-authenticated requests; CORS and allowed-origin policy (added by the PO, DC-12) |
+| Session invalidation | Behavior on logout, password change, MFA reset, role change, suspension and refresh-token reuse (added by the PO) |
+| Authentication audit | Audited authentication events and their redaction rules (added by the PO) |
+
+**Approved (DC-12).** The final values are documented before the affected functionality is implemented.
+
+---
+
+## 3. Implementation phases (P0–P4)
+
+The subphases below are the PO's breakdown. **Exit evidence** combines the PO's exit condition with the exit gate already approved in PRD §17. A phase exits only when both are met (DC-08). Detailed allocation of every FR to a subphase is Deliverable 12. A provisional allocation used to check dependencies is in §7.
+
+### P0 — Foundation
+
+| Subphase | Scope |
+|---|---|
+| P0.1 | Repository, tooling, development environment and CI |
+| P0.2 | Frontend and backend application foundations |
+| P0.3 | Database connection, tenant context and tenant isolation |
+| P0.4 | Authentication, sessions and MFA |
+| P0.5 | RBAC, organization structure and audit logs |
+
+**Exit condition (PO):** The application runs, users can authenticate, tenants and organization structures can be managed, and authorization boundaries work.
+
+**Exit evidence (PRD §17 P0 gate):**
+- Isolation and scope test suite green (BT-01…12 applicable to P0 resources).
+- Secret scan green.
+- MFA Path T and Path P (dual control) reset flows tested.
+- Design conformance of the app shell and components in EN and ID.
+
+### P1 — Master Data & Inventory
+
+| Subphase | Scope |
+|---|---|
+| P1.1 | Product, category and unit-of-measure management |
+| P1.2 | Supplier, customer, price lists and tax master data |
+| P1.3 | Warehouse, bins and opening stock |
+| P1.4 | Immutable inventory ledger and stock balances |
+| P1.5 | Moving weighted average and company-wide back-dating guard |
+| P1.6 | Warehouse transfers, stock opname and stock adjustments |
+
+**Exit condition (PO):** Inventory movements and valuation are correct, traceable, concurrency-safe and testable.
+
+**Exit evidence (PRD §17 P1 gate):**
+- Quantity and valuation reconciliation green.
+- PRD §9A worked example, reversal tests and back-dating guard (VAL-05b, BR-INV-12) tests pass.
+- Concurrency tests pass.
+
+### P2 — Procure-to-Pay
+
+| Subphase | Scope |
+|---|---|
+| P2.1 | Purchase requests |
+| P2.2 | Purchase orders and approvals |
+| P2.3 | Goods receipt and partial receiving |
+| P2.4 | Supplier invoices and accounts payable |
+| P2.5 | Supplier payments and purchase returns |
+
+**Exit condition (PO):** An end-to-end purchasing workflow works from request through receiving and supplier settlement.
+
+**Exit evidence (PRD §17 P2 gate):**
+- End-to-end P2P including partial receipt, return, reversal, debit note and refund.
+- AP reconciliation.
+
+### P3 — Order-to-Cash
+
+| Subphase | Scope |
+|---|---|
+| P3.1 | Customer management and sales orders |
+| P3.2 | Stock reservations and backorders |
+| P3.3 | Picking, packing and shipments |
+| P3.4 | Sales invoices and accounts receivable |
+| P3.5 | Customer payments, returns and credit notes |
+
+**Exit condition (PO):** An end-to-end sales workflow works from order confirmation through fulfillment and payment.
+
+**Exit evidence (PRD §17 P3 gate):**
+- End-to-end O2C including cancellation, partial shipment, return, credit note and refund.
+- AR reconciliation.
+- Tax snapshot immutability tests.
+
+### P4 — Reporting & Hardening
+
+| Subphase | Scope |
+|---|---|
+| P4.1 | Operational dashboards and reports |
+| P4.2 | Customer/supplier statements and aging reports |
+| P4.3 | CSV imports/exports, notifications and attachments |
+| P4.4 | Security, performance and accessibility testing |
+| P4.5 | Backup, restore and deployment |
+
+**Exit condition (PO):** The application is demonstrable, documented, tested and deployed to the selected portfolio environment.
+
+**Exit evidence (PRD §17 P4 gate):**
+- Published load-test report (met / not met against PRD §12.3; claim policy applies).
+- OWASP ASVS L2 checklist and security report.
+- Accessibility audit (WCAG 2.2 AA).
+- Successful restore drill.
+
+---
+
+## 4. Mandatory phase execution protocol
+
+Every phase **and** subphase follows these steps in order.
+
+| # | Step | Evidence in the phase report |
+|---|---|---|
+| 1 | Write an implementation plan | Plan document or section, approved before coding |
+| 2 | Identify dependencies and affected modules | Dependency list; modules touched (08 §4) |
+| 3 | Define measurable acceptance criteria | AC list traced to FR, user story and AC IDs (03, 04) |
+| 4 | Implement only the approved scope | Diff limited to the plan; any deviation listed and justified |
+| 5 | Write tests alongside the implementation | New tests listed per AC |
+| 6 | Run relevant regression tests | Regression suite results |
+| 7 | Run formatting, lint, typecheck, tests and production builds | Command outputs (pass/fail counts) |
+| 8 | Browser verification for UI changes | Screens checked, EN and ID, screenshots, console errors |
+| 9 | Verify tenant isolation and permission boundaries where applicable | BT suite results for affected resources |
+| 10 | Verify monochrome design-system consistency | Colour-token lint result; UX-CHK checklist |
+| 11 | When the schema changes: review migrations and test from a clean database | Migration list; clean-database run result |
+| 12 | Update documentation to match the actual implementation | Docs changed |
+| 13 | Commit and push verified work to `origin/main` | Commit hashes |
+| 14 | Produce a detailed phase report | The report (§4.2) |
+
+**Then STOP and wait for explicit Product Owner approval.** The next phase never starts automatically.
+
+### 4.1 Definition of done
+
+A subphase is done when:
+- every acceptance criterion has passed, with evidence;
+- steps 5–12 show no failures;
+- the work is committed and pushed;
+- the report has been delivered.
+
+Successful compilation alone is never evidence of completion. A failed or unverified criterion keeps the phase open, and the report states which criterion failed and why.
+
+### 4.2 Phase report template
+
+```text
+Phase report — <phase id> <title>
+1.  Implemented features            (traced to FR / user story IDs)
+2.  Files changed                   (grouped by module)
+3.  Database changes                (migrations, policies, grants; clean-DB run result)
+4.  API changes                     (endpoints/commands added or changed vs. Deliverable 10)
+5.  Tests executed and results      (unit / integration / BT / property / E2E; pass-fail counts)
+6.  Security checks                 (isolation, authorization, secret scan, dependency audit)
+7.  Browser verification            (screens, EN/ID, monochrome check, console errors)
+8.  Known limitations               (with ticket or follow-up phase)
+9.  Git commit references           (hashes on origin/main)
+10. Acceptance criteria results     (each AC: pass / fail, with evidence link)
+```
+
+### 4.3 Phase state
+
+```mermaid
+%%{init: {'theme':'neutral'}}%%
+stateDiagram-v2
+  [*] --> PLANNED
+  PLANNED --> PLAN_APPROVED: PO approves plan + ACs
+  PLAN_APPROVED --> IN_PROGRESS: implementation starts
+  IN_PROGRESS --> VERIFYING: steps 5–12
+  VERIFYING --> IN_PROGRESS: any check or AC fails
+  VERIFYING --> REPORTED: all ACs pass, pushed, report delivered
+  REPORTED --> IN_PROGRESS: PO requests changes
+  REPORTED --> APPROVED: explicit PO approval
+  APPROVED --> [*]
+```
+
+---
+
+## 5. Scope and dependency rules
+
+| # | Rule |
+|---|---|
+| SR-01 | Follow the approved PRD and the traceability matrix |
+| SR-02 | Do not remove or weaken business rules |
+| SR-03 | Do not introduce unrelated features |
+| SR-04 | Do not skip prerequisites (§7, §8) |
+| SR-05 | Do not mix several large phases into one uncontrolled implementation task |
+| SR-06 | Preserve backward compatibility where relevant (migrations use expand/contract; public contracts versioned per 10) |
+| SR-07 | Any scope change requires PO approval |
+| SR-08 | Keep the modular monolith unless an approved ADR changes it |
+| SR-09 | Keep the monochrome black-and-white UI mandatory |
+
+---
+
+## 6. Relationship to other documents
+
+| Document | Relationship |
+|---|---|
+| PRD §17 | Retains the five-phase structure and exit gates. Subphase breakdown and resequencing come from this strategy (PRD v1.2 change history) |
+| 08 System Architecture | Module boundaries (08 §4) define "affected modules" in step 2; ADRs bind implementation choices |
+| 09 / 10 / 11 | Provide the schema, contracts and values each subphase plan cites |
+| 12 Implementation Roadmap | Holds the **detailed** phase map: per-subphase FR allocation, acceptance criteria, test plans, estimates. §7 below is only a provisional check |
+| Traceability matrix | Deliverable 12 will add a "phase" column so every requirement has exactly one delivering subphase |
+
+---
+
+## 7. Provisional requirement placement (dependency check only)
+
+This placement was used to check that the PO breakdown has no gaps or ordering problems. It is **not** the approved phase map: that is Deliverable 12. Items marked † are placements this document proposes beyond the PO's subphase titles (see §8).
+
+| Subphase | Provisional content (FR IDs from 03) |
+|---|---|
+| P0.1 | Monorepo, Compose for local dependencies, CI (format, lint, typecheck, test, build), boundary lint and colour-token lint, secret scanning (NFR-MNT-04/06, NFR-SEC-08) |
+| P0.2 | SPA shell, design tokens, typography, EN/ID i18n framework, company-timezone clock; API skeleton (error codes, validation, logging with redaction, health); job runtime † (FR-L10N-01, FR-L10N-03, FR-L10N-05, NFR-MNT-01/02) |
+| P0.3 | Database roles, migrations, RLS, tenant-scoped transactions, tenant registry and provisioning, idempotency store, **audit writer core** † (FR-ORG-01, FR-AUD-01/02/06/08, NFR-SEC-01) |
+| P0.4 | Invitations, sign-in, sessions, password reset, MFA enrollment and recovery, Path T and Path P resets, tenant switcher, security email † (FR-IAM-01/02/05/06/07/09/10, FR-MFA-01…10, FR-NOTIF-01, FR-NOTIF-06) |
+| P0.5 | Roles and scopes including AZ-10, org structure (companies, branches, BUs, **warehouse records** †, Tax Business Locations, settings, numbering), tenant suspension †, support access †, **ownership transfer** (approved, DC-13/AI-01), audit views, retention and secret scan (FR-ORG-02…05, FR-ORG-07, FR-TEN-07, FR-IAM-03/04/08, FR-AUD-03/04/05/07/09, FR-NOTIF-07, FR-L10N-02, FR-L10N-04, FR-L10N-06…09) |
+| P1.1 | Items, categories, UoM and conversions, barcodes, item attribute lock, reason codes, company enablement (FR-MDM-01/02/03/07/09/10) |
+| P1.2 | Suppliers, customers, customer groups, price lists, payment terms, tax codes, versions and determination, **tax calculation engine** † (FR-SUP-01/02/03/05, FR-CUS-01/04, FR-MDM-04/05/06; FR-FIN-14 calculation core) |
+| P1.3 | Bins, warehouse operational settings, opening stock (FR-WHS-06 definitions, FR-INV-06) |
+| P1.4 | Posting engine, ledger, balances, stock issue, no negative stock, **posting calendar / period lock** † (FR-INV-01/02/03/10, FR-FIN-12) |
+| P1.5 | MWA valuation, back-dating guard, reversals, cost records, **stock and valuation cards** †, integrity replay (FR-INV-07, FR-INV-08, NFR-REL-04 inventory part) |
+| P1.6 | Transfers, bin moves †, stock count with freeze, adjustments, **approval engine core** †, approval notifications, reorder levels † (FR-WHS-02/06/08, FR-INV-04/05/09, FR-ORG-05 approval matrix use, FR-NOTIF-02) |
+| P2.1 | Purchase requests (FR-PUR-01) |
+| P2.2 | PR-to-PO conversion, POs, revisions, short-close, PR/PO approvals (FR-PUR-02/03/04/06) |
+| P2.3 | Goods receipt, partial receipt, over-receipt control, handheld receiving (FR-WHS-01, FR-PUR-05, FR-WHS-07 part) |
+| P2.4 | Supplier invoice registration and matching, PPV, AP open items (FR-PUR-07) |
+| P2.5 | Supplier payments, duplicate protection, payment reversal, purchase returns, **debit notes** †, note limits, **supplier refunds** † (FR-FIN-03/04/05/07/08/09, FR-PUR-08) |
+| P3.1 | Credit check, sales orders with server pricing and snapshots, discount and credit approvals, cancellation (FR-CUS-02, FR-SAL-01/02/03/06) |
+| P3.2 | Reservations, backorders, backorder allocation, optional expiry, related notifications (FR-SAL-04/05/07, FR-NOTIF-04/05) |
+| P3.3 | Pick, pack, shipment, partial-shipment tracking, handheld picking (FR-WHS-03/04/05, FR-SAL-08, FR-WHS-07 part) |
+| P3.4 | Sales invoices, **voids** †, AR open items (FR-FIN-01, FR-FIN-10) |
+| P3.5 | Customer payments and allocation, sales returns, credit notes, **customer refunds** †, **write-offs** † (FR-FIN-02/06/08/11, FR-SAL-09) |
+| P4.1 | Dashboards, report filters, saved views, freshness, locale-aware reports, purchasing and finance reports (FR-RPT-01/02/04/05/06, FR-PUR-09, FR-FIN-13) |
+| P4.2 | Customer and supplier statements, aging (FR-CUS-03, FR-SUP-04) |
+| P4.3 | CSV imports, background exports, **tenant data export** †, export-ready notification, attachments, masked audit export (FR-MDM-08, FR-RPT-03, FR-ORG-06, FR-NOTIF-03, FR-AUD-10, SD-12) |
+| P4.4 | ASVS L2 review, load tests (PRD §12.3 claim policy), accessibility audit (NFR-SEC-10, NFR-PERF-*, NFR-USA-04) |
+| P4.5 | Backup and restore drill, production-like deployment (NFR-REL-05, ADR-012) |
+
+All 129 functional requirements in 03 have a provisional home above. No LATER requirement is placed.
+
+---
+
+## 8. Dependencies and conflicts found (decided — see §8.1)
+
+| ID | Finding | Impact | Proposed resolution |
+|---|---|---|---|
+| **DC-01** | **Audit before P0.5.** Audit logs are listed in P0.5, but P0.4 (authentication, MFA resets) must already write audit records (MFA-10, SD-05, BR-AUD-01) | P0.4 cannot meet its own requirements | Build the **audit writer core** (append-only, allow-list redaction) in **P0.3**. P0.5 delivers audit views, retention and the secret scan |
+| **DC-02** | **Jobs and email before P4.3.** Notifications are listed in P4.3, but P0 needs email for invitations (FR-NOTIF-01), password reset, MFA security notices (FR-NOTIF-06, MFA-08) and support-access notices (FR-NOTIF-07), plus jobs for support-session expiry | P0 workflows cannot complete without email | **Job runtime in P0.2**; email delivery and the security notifications in P0.4/P0.5. Each later feature ships its own notifications; P4.3 covers only the remainder (export-ready) |
+| **DC-03** | **Approvals before P2.2.** Stock adjustments and count variances (P1.6) require value-tier approval (FR-INV-04/05, 05 §5 demo matrix), but approvals first appear in P2.2 | P1.6 cannot be completed as specified | Build the **approval engine core** (matrix, sequential levels, SoD) in **P1.6**; P2.2 adds the PR/PO document types |
+| **DC-04** | **Period lock before finance.** Every stock posting checks the period lock first (SD-08), from P1.4 onward, but the period lock (FR-FIN-12) sits with finance | The P1.4 posting engine cannot implement the approved check order | Deliver the **posting calendar / period lock** in **P1.4** (state owned by Organization, 08 §4.1) |
+| **DC-05** | **Warehouses appear twice.** P0.5 covers organization structure, which in the PRD includes warehouses (FR-ORG-02); P1.3 lists "Warehouse, bins". Warehouse-scoped roles and isolation tests (BT-04) need warehouses in P0 | Ambiguous ownership; P0 exit could not test warehouse scope | **P0.5** creates warehouse records as organization units; **P1.3** adds bins, warehouse operational settings and opening stock |
+| **DC-06** | **Tax calculation not placed.** P1.2 says "tax master data", but PO lines (P2.2) and SO lines (P3.1) need calculation and snapshots | Undefined home for FR-FIN-14 core | Include the **tax calculation engine** (pure, test tables) in **P1.2**; snapshot integration with each document type |
+| **DC-07** | **Requirements not named in the breakdown**: stock issue, bin moves, stock and valuation cards, reorder levels, tenant suspension, support access, tenant data export, debit notes, supplier and customer refunds, voids, write-offs, duplicate-payment protection, handheld screens | Risk of silent omission | Use the provisional placement in §7 (marked †); Deliverable 12 confirms it |
+| **DC-08** | **Two sets of exit criteria.** PRD §17 gates are approved and more specific than the new exit conditions (for example, P0 requires Path T/P reset tests, secret scan and EN/ID design conformance). PRD §17 also put suppliers in P2 and customers and price lists in P3; the new breakdown moves them to P1.2 | Gates could be read as replaced; resequencing must be recorded | A phase exits only when **both** the PO exit condition and the PRD §17 gate are met. The resequencing is recorded in PRD v1.2; it is a **sequencing change, not a scope change** |
+| **DC-09** | **Attachments late.** SD-12 says any transactional document accepts attachments, but attachments are in P4.3. Documents built in P1–P3 will lack them until P4.3 | SD-12 not met until P4.3 | Accept the deferral and record it as a known limitation in P1–P3 phase reports. Alternative: deliver attachments with the first document type in P1 |
+| **DC-10** | **No repository yet.** The workspace is not a git repository and has no `origin` remote. Step 13 requires pushing to `origin/main`. Pushing directly to `main` also means no pull-request review step | Step 13 cannot run until a remote exists | P0.1 creates the repository. **The PO provides the remote URL and access.** CI runs on every push to `main`; the phase report and PO approval act as the review step |
+| **DC-11** | **When is Deliverable 12 needed?** The P0 entry rule lists 09, 10 and P0 security decisions, but the detailed phase map is reserved for 12, which comes after 11 | Unclear whether P0 waits for all of 12 | **Option A:** approve 12 in full before P0. **Option B (recommended, avoids over-documentation):** approve 12's **phase-map structure plus the complete P0 section** before P0, and complete later phase sections before each phase starts |
+| **DC-12** | **"Critical security requirements for P0" not defined** | The P0 entry gate cannot be checked | Approve the list in §2.4 as the A3 subset needed before P0 |
+| **DC-13** | **Ownership transfer** (08 AI-01) is pending | If approved, it belongs in P0.5 with the other ownership and role controls | Decide with A0 |
+| **DC-14** | **Size of Deliverable 10.** A full API specification for every module before P0 is large and partly speculative for P2–P4 | Conflicts with "do not prolong documentation" | Keep the PO's gate (10 approved before P0). Proposal for 10's depth: full conventions plus the complete resource and command catalog for all modules, full request/response schemas for P0 and P1, and schemas for P2–P4 completed in 10 revisions approved before each phase. Needs PO confirmation |
+| **DC-15** | **NEXORA TOPUP reference.** Its delivery documents are not in this workspace | The strategy follows the PO's written description only | If there are specific NEXORA TOPUP conventions to copy (report format, branch policy, CI checks), provide them and they will be added |
+
+### 8.1 PO decisions on DC-01…DC-15 (2026-12-17)
+
+| ID | Decision |
+|---|---|
+| DC-01 | The core audit writer is built in **P0.3**. The audit UI and audit management screens come in **P0.5** |
+| DC-02 | The background-job foundation is built in **P0.2**. Security emails ship with their P0.4/P0.5 features, and each later phase introduces its own notifications |
+| DC-03 | A reusable **approval engine** is built in **P1.6**, before the stock adjustment and stock opname approval flows. **P2.2** extends it to PR/PO |
+| DC-04 | Company-level **period locking** is available in **P1.4**, before the first stock postings |
+| DC-05 | Warehouse records are established in **P0.5**. Bins and opening stock come in **P1.3** |
+| DC-06 | The tax engine foundation and its configuration are built in **P1.2**. Purchasing and sales document integration happens in their own phases |
+| DC-07 | Every in-scope requirement must map to an implementation phase. No MUST requirement may be silently omitted |
+| DC-08 | Both the strategy exit gate and the PRD exit gate must pass. **Where they differ, the stricter applicable condition governs** |
+| DC-09 | Full transactional attachments are delivered in **P4.3**. P1–P3 phase reports must record the temporary limitation. **The MVP is not complete while required attachments are unimplemented** |
+| DC-10 | Initialize a local git repository on `main` and make meaningful local commits. Do not invent a remote or credentials. When the PO supplies a GitHub remote, configure `origin` and push fast-forward only, **never force-push**. A remote is required before P0.1 counts as published and before P0.2 completes |
+| DC-11 | **Staged roadmap.** Before P0, Deliverable 12 needs the P0–P4 structure plus a detailed P0 (tasks, dependencies, acceptance criteria). Each later phase's plan and its API/database requirements are approved before that phase starts. Not required before P0.1 |
+| DC-12 | The §2.4 list is approved, plus the additions shown there: cookies, CSRF, CORS, session invalidation, and authentication audit and redaction |
+| DC-13 | **Ownership transfer approved:**<br>1. The current Owner initiates and passes MFA.<br>2. The recipient, who must be an active member, accepts and passes MFA.<br>3. The transfer service removes the previous Owner role; this is not self-role modification.<br>4. All Owners are notified.<br>5. Every stage is audited.<br>6. Recovery of an unavailable sole Owner is a platform procedure with two distinct authorized operators and documented identity verification.<br>Delivered in **P0.5** |
+| DC-14 | **Staged API specification.** A full endpoint catalog covers all modules. Detailed schemas, validation, error codes and authorization for P0 and P1 are approved before those features are implemented. P2–P4 details are approved before each phase. A full detailed specification is **not** required before P0.1 |
+| DC-15 | **NEXORA verification conventions** apply in every phase where applicable:<br>- Verification: clean-state runs, migration checks and seed invariants, format, lint, typecheck, unit, integration and regression tests, production builds.<br>- Browser checks at desktop and mobile widths.<br>- Security and tenant-isolation tests, plus secret scanning.<br>- Process: meaningful commits, evidence-based phase reports, no force pushes, and no automatic move to the next phase |
+
+### 8.2 Architecture issue decisions (08 §17.1)
+
+| ID | Decision |
+|---|---|
+| AI-01 | Secure two-stage ownership transfer with MFA for both parties. Recovery of an unavailable sole Owner requires two authorized operators (= DC-13) |
+| AI-02 | Add `IDEMPOTENCY_KEY_REUSED` for a key presented with a different payload. Identical retries return the original result |
+| AI-03 | CSV imports use staging, validation and a controlled atomic apply step. Row and file-size limits are set in 11 |
+| AI-04 | Statements are exact live calculations. Dashboard aging metrics are timestamped and display their "as of" time |
+| AI-05 | Offline compromised-password list for MVP. Raw passwords are never sent to an external provider. List maintenance goes in 11 |
+
+---
+
+## 9. What Deliverable 12 will add
+
+- Final requirement-to-subphase allocation, with a phase column added to the traceability matrix.
+- Per-subphase acceptance criteria referencing 04 story ACs and new technical ACs.
+- Per-subphase test plan (unit, integration, BT isolation, property, E2E, browser, accessibility).
+- Dependency graph between subphases.
+- Estimates and sequencing.
+- Environment build-out order.
+- Pinned versions and selected vendors (closing 08 §17.2).
+- Load-test plan backing any capacity claim.
+
+---
+
+## 10. Change log
+
+| Version | Date | Summary |
+|---|---|---|
+| 1.1 | 2026-12-17 | PO approval with decisions: §8.1 (DC-01…DC-15) and §8.2 (AI-01…AI-05). Entry gate split: P0.1 authorized now; P0.2+ gated (§2.3). §2.4 extended with cookie, CSRF, CORS, session-invalidation and auth-audit items. Ownership transfer placed in P0.5 |
+| 1.0 | 2026-12-16 | First version from the PO's phase-by-phase direction: planning phases A0–A4, P0 entry gate, implementation phases P0–P4 with exit evidence, execution protocol, report template, scope rules, provisional placement and dependency findings DC-01…DC-15 |
