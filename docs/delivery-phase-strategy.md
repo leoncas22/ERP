@@ -8,7 +8,7 @@
 | Source | Product Owner direction of 2026-12-16 ("strict Phase-by-Phase Development Strategy"). Refines [PRD §17 Release Phasing](02-prd.md#17-release-phasing-retained-detailed-in-deliverable-12) |
 | Baseline | [PRD v1.2](02-prd.md) · [08 System Architecture (proposed)](08-system-architecture.md) · [Traceability matrix](traceability-matrix.md) |
 | Detailed phase map | **Reserved for Deliverable 12** (Implementation Roadmap). This document fixes the phase structure, gates and protocol; 12 fixes the per-subphase requirement allocation, acceptance criteria and estimates |
-| Status of work | **P0.1 is authorized and in progress** (§2.3). P0.2 and later subphases are gated by §2.3. No subphase starts without explicit PO approval |
+| Status of work | **P0.1 is implemented and reported**; it awaits PO approval ([P0.1 phase report](phase-reports/P0.1-report.md)). One acceptance criterion is open: Docker Compose clean-state startup was blocked by the host environment. P0.2 and later subphases are gated by §2.3. No subphase starts without explicit PO approval |
 
 ---
 
