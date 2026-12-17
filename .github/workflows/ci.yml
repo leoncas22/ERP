@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_DB: stockwise_test
+          POSTGRES_USER: stockwise
+          POSTGRES_PASSWORD: ci-ephemeral # secret-scan:allow (throwaway CI service container)
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U stockwise -d stockwise_test"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      TEST_DATABASE_URL: postgres://stockwise:ci-ephemeral@localhost:5432/stockwise_test # secret-scan:allow
+      REQUIRE_DB_TESTS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Format
+        run: npm run format:check
+      - name: Lint
+        run: npm run lint
+      - name: Monochrome design-system check
+        run: npm run lint:monochrome
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Tests (unit + PostgreSQL integration)
+        run: npm test
+      - name: Production build
+        run: npm run build
+      - name: Secret scan
+        run: npm run secrets:scan
+      - name: Compose file is valid
+        run: POSTGRES_PASSWORD=compose-config-check docker compose config --quiet # secret-scan:allow

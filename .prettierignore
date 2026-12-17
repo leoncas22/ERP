@@ -1,0 +1,8 @@
+# Approved planning documents are maintained by hand and are not reformatted.
+docs/
+node_modules/
+dist/
+.cache/
+coverage/
+verification/
+package-lock.json

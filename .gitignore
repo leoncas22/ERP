@@ -1,0 +1,25 @@
+# Dependencies and build output
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Local caches and throwaway data (npm cache, temp, local PostgreSQL clusters)
+.cache/
+
+# Environment files: only the example is committed
+.env
+.env.*
+!.env.example
+
+# Logs and OS/editor noise
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+.idea/
+
+# Test and browser-verification artifacts
+coverage/
+verification/

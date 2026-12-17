@@ -1,0 +1,27 @@
+@import 'tailwindcss';
+
+/*
+ * STOCKWISE monochrome design system (PRD §11, Deliverable 07).
+ * The default Tailwind palette is removed: only white, black and neutral opacity
+ * (e.g. bg-black/5, text-white/60) can be generated. scripts/check-monochrome.mjs
+ * enforces the same rule on source files.
+ */
+@theme {
+  --color-*: initial;
+  --color-white: #ffffff;
+  --color-black: #000000;
+
+  --font-sans:
+    ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+@layer base {
+  html {
+    @apply bg-white text-black antialiased;
+  }
+  :focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+  }
+}
