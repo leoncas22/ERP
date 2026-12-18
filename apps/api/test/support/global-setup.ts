@@ -9,16 +9,17 @@ import {
   type RolePasswords,
   urlForRole,
 } from '../../src/db/bootstrap.js';
+import { grantJobRuntime, migrateJobSchema } from '../../src/db/job-schema.js';
 import { migrateToLatest } from '../../src/db/migrate.js';
 
 /**
- * Integration database harness (P0.2). Runs once per `vitest run`.
+ * Integration database harness (P0.2, extended in P0.3). Runs once per `vitest run`.
  *
  * With TEST_DATABASE_URL (a superuser or CREATEROLE + CREATEDB connection to an
  * ISOLATED PostgreSQL, never a shared or production server), it:
  *   1. creates a fresh database stockwise_it_<random>;
  *   2. bootstraps the roles with random per-run passwords (the production code path);
- *   3. applies all migrations as app_owner (the production code path);
+ *   3. applies all migrations and the job schema as app_owner (the production code path);
  *   4. adds the test-only rls_probe fixture as app_owner;
  * then provides connection URLs to the test files and drops the database afterwards.
  */
@@ -72,6 +73,8 @@ export default async function setup(project: TestProject): Promise<() => Promise
   const ownerUrl = urlForRole(adminUrl, ROLES.owner, passwords.owner);
   const owner = connect(ownerUrl);
   await migrateToLatest(owner);
+  await migrateJobSchema(ownerUrl);
+  await grantJobRuntime(owner);
   const probe = await readFile(new URL('./rls-probe.sql', import.meta.url), 'utf8');
   await sql.raw(probe).execute(owner);
   await owner.destroy();
