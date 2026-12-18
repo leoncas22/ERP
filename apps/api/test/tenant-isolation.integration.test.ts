@@ -495,7 +495,14 @@ describe.skipIf(!it_db)('tenant isolation (real PostgreSQL, app_runtime role)', 
 
     it('the self-check rejects the owner and a superuser as runtime roles', async () => {
       await expect(assertRuntimeRoleIsSafe(owner)).rejects.toThrow(/owns \d+ schema/);
+      await expect(assertRuntimeRoleIsSafe(owner)).rejects.toThrow(
+        /role app_owner must not be used as the runtime role/,
+      );
       await expect(assertRuntimeRoleIsSafe(admin)).rejects.toThrow(/superuser/);
+      // P0.3 (PO §4): app_platform owns nothing, yet is never the ordinary application role.
+      await expect(assertRuntimeRoleIsSafe(platform)).rejects.toThrow(
+        /role app_platform must not be used as the runtime role/,
+      );
     });
 
     it('FORCE RLS applies to the owner too: without a policy it sees no tenant rows', async () => {
@@ -560,6 +567,7 @@ describe.skipIf(!it_db)('tenant isolation (real PostgreSQL, app_runtime role)', 
         order by 1`.execute(admin);
       expect(r.rows.map((t) => t.table)).toEqual(
         expect.arrayContaining([
+          'audit.audit_events',
           'kernel.idempotency_records',
           'rls_probe.children',
           'rls_probe.parents',

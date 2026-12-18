@@ -1,7 +1,7 @@
 import type { ColumnType, Generated } from 'kysely';
 
 /**
- * Kysely table types for the P0.2 slice (docs/09-database-design.md §5).
+ * Kysely table types for the P0.2–P0.3 slices (docs/09-database-design.md §5).
  * Keys are schema-qualified because every module owns its own PostgreSQL schema (08 §4.1).
  */
 
@@ -34,7 +34,30 @@ export interface IdempotencyRecordsTable {
   completed_at: Date | null;
 }
 
+export type AuditActorType = 'user' | 'service';
+
+/** Append-only (0004). Never updated or deleted; `changes`/`metadata` are redacted JSON. */
+export interface AuditEventsTable {
+  tenant_id: Generated<string>;
+  id: Generated<string>;
+  occurred_at: Generated<Date>;
+  company_id: string | null;
+  actor_type: AuditActorType;
+  actor_id: string;
+  on_behalf_of: string | null;
+  support_session_id: string | null;
+  action: string;
+  target_type: string;
+  target_id: string | null;
+  correlation_id: string;
+  ip: string | null;
+  user_agent: string | null;
+  changes: ColumnType<unknown, string, never>;
+  metadata: ColumnType<unknown, string, never>;
+}
+
 export interface Database {
   'tenancy.tenants': TenantsTable;
   'kernel.idempotency_records': IdempotencyRecordsTable;
+  'audit.audit_events': AuditEventsTable;
 }
