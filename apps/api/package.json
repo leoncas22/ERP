@@ -9,7 +9,10 @@
     "start": "node dist/server.js",
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "db:setup": "tsx --env-file-if-exists=../../.env src/db/cli.ts setup",
+    "db:migrate": "tsx --env-file-if-exists=../../.env src/db/cli.ts migrate",
+    "db:status": "tsx --env-file-if-exists=../../.env src/db/cli.ts status"
   },
   "dependencies": {
     "fastify": "5.12.10",

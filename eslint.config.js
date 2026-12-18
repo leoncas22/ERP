@@ -47,6 +47,28 @@ export default tseslint.config(
     languageOptions: { globals: globals.node },
   },
   {
+    // PC-09 (08 §4.2): tenant data is reachable only through withTenantTransaction. Only the
+    // data-access layer may open connections or touch the driver directly.
+    files: ['apps/api/src/**/*.ts'],
+    ignores: ['apps/api/src/db.ts', 'apps/api/src/db/**', 'apps/api/src/server.ts'],
+    rules: {
+      '@typescript-eslint/no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            { name: 'pg', message: 'Use the data-access layer (src/db) instead (PC-09).' },
+            {
+              name: 'kysely',
+              importNames: ['Kysely', 'PostgresDialect'],
+              message: 'Connections are created only in src/db (PC-09).',
+              allowTypeImports: true,
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
     files: ['apps/web/src/**/*.{ts,tsx}'],
     languageOptions: { globals: globals.browser },
     plugins: { 'react-hooks': reactHooks },
