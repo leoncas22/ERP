@@ -3,12 +3,12 @@
 | Field | Value |
 |---|---|
 | Document | Delivery Phase Strategy (planning and implementation governance) |
-| Version | 1.1 — APPROVED by the Product Owner (2026-12-17), with the decisions in §8.1 and §8.2 |
-| Date | 2026-12-17 |
+| Version | 1.2. The baseline (v1.1) was APPROVED by the Product Owner on 2026-12-17, with the decisions in §8.1 and §8.2. v1.2 is a status update only, not a baseline change |
+| Date | 2026-12-18 |
 | Source | Product Owner direction of 2026-12-16 ("strict Phase-by-Phase Development Strategy"). Refines [PRD §17 Release Phasing](02-prd.md#17-release-phasing-retained-detailed-in-deliverable-12) |
 | Baseline | [PRD v1.2](02-prd.md) · [08 System Architecture (proposed)](08-system-architecture.md) · [Traceability matrix](traceability-matrix.md) |
 | Detailed phase map | **Reserved for Deliverable 12** (Implementation Roadmap). This document fixes the phase structure, gates and protocol; 12 fixes the per-subphase requirement allocation, acceptance criteria and estimates |
-| Status of work | **P0.1 is implemented and reported**; it awaits PO approval ([P0.1 phase report](phase-reports/P0.1-report.md)). One acceptance criterion is open: Docker Compose clean-state startup was blocked by the host environment. P0.2 and later subphases are gated by §2.3. No subphase starts without explicit PO approval |
+| Status of work | **P0.1 is COMPLETE**. The PO approved it on 2026-12-18 with 10/10 acceptance criteria passing ([P0.1 phase report](phase-reports/P0.1-report.md)). `origin` is configured as `https://github.com/leoncas22/ERP.git` (E-6 / DC-10). **P0.2 has not started**; it and later subphases are gated by §2.3, and no subphase starts without explicit PO approval |
 
 ---
 
@@ -376,5 +376,6 @@ All 129 functional requirements in 03 have a provisional home above. No LATER re
 
 | Version | Date | Summary |
 |---|---|---|
+| 1.2 | 2026-12-18 | Status only: the PO approved P0.1 as COMPLETE (10/10 ACs) and supplied the GitHub remote; `origin` configured and `main` published fast-forward (DC-10). No baseline change; P0.2 still gated |
 | 1.1 | 2026-12-17 | PO approval with decisions: §8.1 (DC-01…DC-15) and §8.2 (AI-01…AI-05). Entry gate split: P0.1 authorized now; P0.2+ gated (§2.3). §2.4 extended with cookie, CSRF, CORS, session-invalidation and auth-audit items. Ownership transfer placed in P0.5 |
 | 1.0 | 2026-12-16 | First version from the PO's phase-by-phase direction: planning phases A0–A4, P0 entry gate, implementation phases P0–P4 with exit evidence, execution protocol, report template, scope rules, provisional placement and dependency findings DC-01…DC-15 |
