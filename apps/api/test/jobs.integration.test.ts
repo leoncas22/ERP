@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { Writable } from 'node:stream';
 import { runOnce } from 'graphile-worker';
 import { type Kysely, sql } from 'kysely';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { jobAuditPolicy } from '../src/audit/catalog.js';
 import { listAuditForTarget, recordAudit } from '../src/audit/writer.js';
@@ -159,14 +159,28 @@ describe.skipIf(!it_db)('job runtime (real PostgreSQL, Graphile Worker as app_ru
   })) as JobDefinition[];
 
   /** One Graphile Worker pass as app_runtime: runs every runnable job, then returns. */
-  const work = () =>
-    runOnce({
+  const work = async () => {
+    await runOnce({
       connectionString: cfg.runtimeUrl,
       schema: JOB_SCHEMA,
       noHandleSignals: true,
       logger: graphileLogger(log),
       taskList: buildTaskList(counted, { db: runtime, logger: log }),
     });
+    // Graphile Worker records a failure (fail_job) without awaiting it, so runOnce can resolve
+    // just before the row is unlocked and last_error written. Wait until no job of this suite
+    // is still locked, i.e. every completion and failure has been persisted.
+    await vi.waitFor(
+      async () => {
+        const r = await sql<{ n: number }>`
+          select count(*)::int as n from graphile_worker._private_jobs j
+          join graphile_worker._private_tasks t on t.id = j.task_id
+          where t.identifier like 'it.%' and j.locked_at is not null`.execute(admin);
+        if (r.rows[0]?.n !== 0) throw new Error('jobs still locked');
+      },
+      { timeout: 10_000, interval: 50 },
+    );
+  };
 
   const jobs = async (task: string) =>
     (
