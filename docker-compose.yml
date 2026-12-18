@@ -19,6 +19,25 @@ services:
       timeout: 3s
       retries: 20
 
+  # One-shot: creates/updates the database roles (admin connection), then applies pending
+  # migrations as app_owner. Idempotent; runs on every `up` and exits 0 when done.
+  migrate:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    command: ['node', 'apps/api/dist/db/cli.js', 'setup']
+    environment:
+      DATABASE_ADMIN_URL: postgres://${POSTGRES_USER:-stockwise}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-stockwise}
+      DB_OWNER_PASSWORD: ${DB_OWNER_PASSWORD:?Set DB_OWNER_PASSWORD in .env (see .env.example)}
+      DB_RUNTIME_PASSWORD: ${DB_RUNTIME_PASSWORD:?Set DB_RUNTIME_PASSWORD in .env (see .env.example)}
+      DB_PLATFORM_PASSWORD: ${DB_PLATFORM_PASSWORD:?Set DB_PLATFORM_PASSWORD in .env (see .env.example)}
+    healthcheck:
+      disable: true
+    restart: 'no'
+    depends_on:
+      db:
+        condition: service_healthy
+
   api:
     build:
       context: .
@@ -28,11 +47,15 @@ services:
       API_HOST: 0.0.0.0
       API_PORT: 3000
       LOG_LEVEL: ${LOG_LEVEL:-info}
-      DATABASE_URL: postgres://${POSTGRES_USER:-stockwise}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-stockwise}
+      # Least-privilege runtime role (no superuser, no BYPASSRLS, owns nothing); the API
+      # refuses to start otherwise (src/db/runtime-role.ts).
+      DATABASE_URL: postgres://app_runtime:${DB_RUNTIME_PASSWORD}@db:5432/${POSTGRES_DB:-stockwise}
       DB_READY_TIMEOUT_MS: ${DB_READY_TIMEOUT_MS:-2000}
     depends_on:
       db:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
 
   web:
     build:

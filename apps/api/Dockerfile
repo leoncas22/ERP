@@ -20,6 +20,8 @@ COPY apps/api/package.json apps/api/
 COPY apps/web/package.json apps/web/
 RUN npm ci --workspace @stockwise/api --omit=dev --ignore-scripts && npm cache clean --force
 COPY --from=build /repo/apps/api/dist apps/api/dist
+# Versioned SQL migrations, applied by the one-shot Compose "migrate" service (dist/db/cli.js).
+COPY apps/api/migrations apps/api/migrations
 USER node
 EXPOSE 3000
 HEALTHCHECK --interval=10s --timeout=3s --start-period=10s --retries=3 \
