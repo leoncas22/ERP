@@ -53,4 +53,39 @@ jobs:
       - name: Secret scan
         run: npm run secrets:scan
       - name: Compose file is valid
-        run: POSTGRES_PASSWORD=compose-config-check docker compose config --quiet # secret-scan:allow
+        env:
+          POSTGRES_PASSWORD: compose-config-check # secret-scan:allow
+          DB_OWNER_PASSWORD: compose-config-check-owner # secret-scan:allow
+          DB_RUNTIME_PASSWORD: compose-config-check-runtime # secret-scan:allow
+          DB_PLATFORM_PASSWORD: compose-config-check-platform # secret-scan:allow
+        run: docker compose config --quiet
+
+  # PostgreSQL 15 is the oldest supported server (08 §13.3): the migrations, RLS and
+  # tenant-isolation suites must also pass there.
+  db-compat-pg15:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_DB: stockwise_test
+          POSTGRES_USER: stockwise
+          POSTGRES_PASSWORD: ci-ephemeral # secret-scan:allow (throwaway CI service container)
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U stockwise -d stockwise_test"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      TEST_DATABASE_URL: postgres://stockwise:ci-ephemeral@localhost:5432/stockwise_test # secret-scan:allow
+      REQUIRE_DB_TESTS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: API tests (migrations, RLS, tenant isolation) on PostgreSQL 15
+        run: npm test -w @stockwise/api
