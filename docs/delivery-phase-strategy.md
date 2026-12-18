@@ -3,12 +3,12 @@
 | Field | Value |
 |---|---|
 | Document | Delivery Phase Strategy (planning and implementation governance) |
-| Version | 1.2. The baseline (v1.1) was APPROVED by the Product Owner on 2026-12-17, with the decisions in §8.1 and §8.2. v1.2 is a status update only, not a baseline change |
+| Version | 1.3. The baseline (v1.1) was APPROVED by the Product Owner on 2026-12-17, with the decisions in §8.1 and §8.2. v1.2 and v1.3 are status updates. v1.3 also records a subphase-numbering deviation that needs PO confirmation (§3, note N-1) |
 | Date | 2026-12-18 |
 | Source | Product Owner direction of 2026-12-16 ("strict Phase-by-Phase Development Strategy"). Refines [PRD §17 Release Phasing](02-prd.md#17-release-phasing-retained-detailed-in-deliverable-12) |
 | Baseline | [PRD v1.2](02-prd.md) · [08 System Architecture (proposed)](08-system-architecture.md) · [Traceability matrix](traceability-matrix.md) |
 | Detailed phase map | **Reserved for Deliverable 12** (Implementation Roadmap). This document fixes the phase structure, gates and protocol; 12 fixes the per-subphase requirement allocation, acceptance criteria and estimates |
-| Status of work | **P0.1 is COMPLETE**. The PO approved it on 2026-12-18 with 10/10 acceptance criteria passing ([P0.1 phase report](phase-reports/P0.1-report.md)). `origin` is configured as `https://github.com/leoncas22/ERP.git` (E-6 / DC-10). **P0.2 has not started**; it and later subphases are gated by §2.3, and no subphase starts without explicit PO approval |
+| Status of work | **P0.1 is COMPLETE** (PO approval 2026-12-18, [report](phase-reports/P0.1-report.md)). **P0.2 "Database & Multi-Tenant Foundation" is implemented and reported, awaiting PO review** ([P0.2 report](phase-reports/P0.2-report.md)). Its content is the database part of the P0.3 row below (note N-1). `origin` is `https://github.com/leoncas22/ERP.git`. No later subphase starts without explicit PO approval |
 
 ---
 
@@ -95,6 +95,12 @@ The subphases below are the PO's breakdown. **Exit evidence** combines the PO's 
 | P0.3 | Database connection, tenant context and tenant isolation |
 | P0.4 | Authentication, sessions and MFA |
 | P0.5 | RBAC, organization structure and audit logs |
+
+**Note N-1 (2026-12-18, needs PO confirmation).** The PO instruction of 2026-12-18 authorized "P0.2 — Database & Multi-Tenant Foundation". In the table above that content is **P0.3**, and P0.2 is the frontend and backend application foundations. The work was executed as instructed and is reported as P0.2. Proposed resolution: **swap the two rows**:
+- P0.2 = database connection, tenant context and tenant isolation (done; [09 v0.1](09-database-design.md)).
+- P0.3 = frontend and backend application foundations: EN/ID i18n framework, company-timezone clock, API skeleton (error codes, validation), **job runtime (DC-02)**.
+
+The **audit writer core (DC-01)** was not built in P0.2: it needs the §2.4 data-protection decisions (classification catalog, audit allow-lists, redaction paths), which are not yet approved (E-4). It must be delivered before the authentication subphase, which writes audit records. Gates E-2 (09), E-3 (10) and E-5 (12) were not formally met before P0.2. The PO's explicit instruction (E-7) authorized the work, and 09 v0.1 was produced with it for approval.
 
 **Exit condition (PO):** The application runs, users can authenticate, tenants and organization structures can be managed, and authorization boundaries work.
 
@@ -376,6 +382,7 @@ All 129 functional requirements in 03 have a provisional home above. No LATER re
 
 | Version | Date | Summary |
 |---|---|---|
+| 1.3 | 2026-12-18 | Status: P0.2 (database and multi-tenant foundation) implemented and reported. Note N-1 records the P0.2/P0.3 numbering deviation, the deferred audit writer core and the gate status, for PO confirmation. No baseline change |
 | 1.2 | 2026-12-18 | Status only: the PO approved P0.1 as COMPLETE (10/10 ACs) and supplied the GitHub remote; `origin` configured and `main` published fast-forward (DC-10). No baseline change; P0.2 still gated |
 | 1.1 | 2026-12-17 | PO approval with decisions: §8.1 (DC-01…DC-15) and §8.2 (AI-01…AI-05). Entry gate split: P0.1 authorized now; P0.2+ gated (§2.3). §2.4 extended with cookie, CSRF, CORS, session-invalidation and auth-audit items. Ownership transfer placed in P0.5 |
 | 1.0 | 2026-12-16 | First version from the PO's phase-by-phase direction: planning phases A0–A4, P0 entry gate, implementation phases P0–P4 with exit evidence, execution protocol, report template, scope rules, provisional placement and dependency findings DC-01…DC-15 |
