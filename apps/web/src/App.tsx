@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { getJson } from './api';
+import type { SessionInfo } from './auth/client';
+import { SecurityPage } from './auth/Security';
 import { DEFAULT_COMPANY_CONTEXT, formatNumber, formatTime } from './i18n/format';
 import { isLanguage, type Language, LANGUAGES, rememberLanguage } from './i18n';
 import {
@@ -40,8 +42,21 @@ async function loadSnapshot(): Promise<Snapshot> {
   };
 }
 
-export function App() {
+export interface AppProps {
+  session: SessionInfo;
+  page: 'status' | 'security';
+  onPage: (page: 'status' | 'security') => void;
+  onSignOut: () => void;
+  onSwitchTenant: (() => void) | undefined;
+  onEnroll: () => void;
+  onCodes: (codes: string[]) => void;
+  onSessionChanged: () => void;
+  onLanguage: (lang: string) => void;
+}
+
+export function App(props: AppProps) {
   const { t } = useTranslation();
+  const { session } = props;
   const [snapshot, setSnapshot] = useState<Snapshot>(CHECKING);
   const [menuOpen, setMenuOpen] = useState(false);
   const drawerId = useId();
@@ -87,7 +102,7 @@ export function App() {
       <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-2 bg-black px-4 text-white md:hidden">
         <Brand />
         <div className="flex items-center gap-2">
-          <LanguageSwitch tone="dark" />
+          <LanguageSwitch tone="dark" onChange={props.onLanguage} />
           <button
             type="button"
             className="rounded border border-white/40 px-3 py-1.5 text-sm font-medium hover:bg-white/10"
@@ -122,16 +137,26 @@ export function App() {
         </div>
         <nav className="flex-1 overflow-y-auto px-3 py-2" aria-label={t('app.mainNavigation')}>
           <ul className="space-y-1">
-            <li>
-              <a
-                href="#main"
-                aria-current="page"
-                className="block rounded bg-white px-3 py-2 text-sm font-semibold text-black"
-                onClick={() => setMenuOpen(false)}
-              >
-                {t('nav.systemStatus')}
-              </a>
-            </li>
+            {(['status', 'security'] as const).map((p) => (
+              <li key={p}>
+                <a
+                  href="#main"
+                  aria-current={props.page === p ? 'page' : undefined}
+                  data-testid={`nav-${p}`}
+                  className={`block rounded px-3 py-2 text-sm ${
+                    props.page === p
+                      ? 'bg-white font-semibold text-black'
+                      : 'text-white hover:bg-white/10'
+                  }`}
+                  onClick={() => {
+                    props.onPage(p);
+                    setMenuOpen(false);
+                  }}
+                >
+                  {t(p === 'status' ? 'nav.systemStatus' : 'nav.security')}
+                </a>
+              </li>
+            ))}
           </ul>
           <p className="mt-6 px-3 text-xs font-medium uppercase tracking-wider text-white/50">
             {t('app.laterPhases')}
@@ -152,6 +177,10 @@ export function App() {
             ))}
           </ul>
         </nav>
+        {/* Mobile: account actions live in the drawer */}
+        <div className="border-t border-white/15 px-5 py-4 md:hidden">
+          <AccountBlock {...props} tone="dark" />
+        </div>
         <div className="border-t border-white/15 px-5 py-4 text-xs text-white/60">
           {t('app.footer', { version: APP_VERSION })}
         </div>
@@ -159,91 +188,111 @@ export function App() {
 
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Desktop top bar */}
-        <header className="hidden h-16 items-center justify-end border-b border-black/10 px-10 md:flex">
-          <LanguageSwitch tone="light" />
+        <header className="hidden h-16 items-center justify-between gap-6 border-b border-black/10 px-10 md:flex">
+          <TenantBadge session={session} onSwitch={props.onSwitchTenant} />
+          <div className="flex items-center gap-6">
+            <AccountBlock {...props} tone="light" />
+            <LanguageSwitch tone="light" onChange={props.onLanguage} />
+          </div>
         </header>
+        {/* Mobile: the active tenant stays visible under the top bar (UX-SEC-07) */}
+        <div className="border-b border-black/10 px-4 py-2 md:hidden">
+          <TenantBadge session={session} onSwitch={props.onSwitchTenant} />
+        </div>
 
         <main id="main" className="flex-1 px-4 py-6 md:px-10 md:py-10" tabIndex={-1}>
-          <div className="mx-auto max-w-4xl">
-            <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">
-              {t('status.title')}
-            </h1>
-            <p className="mt-2 text-sm text-black/60">{t('status.subtitle')}</p>
+          {props.page === 'security' ? (
+            <SecurityPage
+              session={session}
+              onEnroll={props.onEnroll}
+              onCodes={props.onCodes}
+              onChanged={props.onSessionChanged}
+            />
+          ) : (
+            <div className="mx-auto max-w-4xl">
+              <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">
+                {t('status.title')}
+              </h1>
+              <p className="mt-2 text-sm text-black/60">{t('status.subtitle')}</p>
 
-            <div
-              role="note"
-              className="mt-6 rounded border border-black/15 bg-black/[0.03] px-4 py-3 text-sm text-black/80"
-            >
-              {t('status.notice')}
+              <div
+                role="note"
+                className="mt-6 rounded border border-black/15 bg-black/[0.03] px-4 py-3 text-sm text-black/80"
+              >
+                {t('status.notice')}
+              </div>
+
+              <section aria-labelledby="checks-heading" className="mt-8">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <h2 id="checks-heading" className="text-lg font-semibold">
+                    {t('status.checksHeading')}
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => void refresh()}
+                    disabled={checking}
+                    className="rounded bg-black px-4 py-2 text-sm font-medium text-white hover:bg-black/80 disabled:cursor-wait disabled:bg-black/40"
+                  >
+                    {checking ? t('status.checking') : t('status.refresh')}
+                  </button>
+                </div>
+
+                <div className="mt-4 grid gap-4 sm:grid-cols-2" aria-live="polite">
+                  <StatusCard
+                    testId="api-status"
+                    title={t('status.api')}
+                    state={snapshot.api.state}
+                    upLabel={t('status.operational')}
+                    details={
+                      snapshot.api.state === 'up'
+                        ? [
+                            [t('status.version'), snapshot.api.version ?? '—'],
+                            [
+                              t('status.uptime'),
+                              snapshot.api.uptimeSeconds === undefined
+                                ? '—'
+                                : formatUptime(snapshot.api.uptimeSeconds, duration),
+                            ],
+                          ]
+                        : []
+                    }
+                  />
+                  <StatusCard
+                    testId="db-status"
+                    title={t('status.database')}
+                    state={snapshot.database.state}
+                    upLabel={t('status.connected')}
+                    details={
+                      snapshot.database.state === 'up'
+                        ? [
+                            [
+                              t('status.responseTime'),
+                              snapshot.database.latencyMs === undefined
+                                ? '—'
+                                : t('status.milliseconds', {
+                                    value: formatNumber(snapshot.database.latencyMs, COMPANY),
+                                  }),
+                            ],
+                          ]
+                        : []
+                    }
+                  />
+                </div>
+
+                <p className="mt-4 text-xs text-black/60" data-testid="last-checked">
+                  {snapshot.checkedAt
+                    ? t('status.lastChecked', { time: formatTime(snapshot.checkedAt, COMPANY) })
+                    : t('status.checkingServices')}
+                </p>
+                <p className="mt-1 text-xs text-black/60">
+                  {t('status.companyContext', {
+                    locale: COMPANY.locale,
+                    timeZone: COMPANY.timeZone,
+                  })}
+                </p>
+              </section>
             </div>
-
-            <section aria-labelledby="checks-heading" className="mt-8">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <h2 id="checks-heading" className="text-lg font-semibold">
-                  {t('status.checksHeading')}
-                </h2>
-                <button
-                  type="button"
-                  onClick={() => void refresh()}
-                  disabled={checking}
-                  className="rounded bg-black px-4 py-2 text-sm font-medium text-white hover:bg-black/80 disabled:cursor-wait disabled:bg-black/40"
-                >
-                  {checking ? t('status.checking') : t('status.refresh')}
-                </button>
-              </div>
-
-              <div className="mt-4 grid gap-4 sm:grid-cols-2" aria-live="polite">
-                <StatusCard
-                  testId="api-status"
-                  title={t('status.api')}
-                  state={snapshot.api.state}
-                  upLabel={t('status.operational')}
-                  details={
-                    snapshot.api.state === 'up'
-                      ? [
-                          [t('status.version'), snapshot.api.version ?? '—'],
-                          [
-                            t('status.uptime'),
-                            snapshot.api.uptimeSeconds === undefined
-                              ? '—'
-                              : formatUptime(snapshot.api.uptimeSeconds, duration),
-                          ],
-                        ]
-                      : []
-                  }
-                />
-                <StatusCard
-                  testId="db-status"
-                  title={t('status.database')}
-                  state={snapshot.database.state}
-                  upLabel={t('status.connected')}
-                  details={
-                    snapshot.database.state === 'up'
-                      ? [
-                          [
-                            t('status.responseTime'),
-                            snapshot.database.latencyMs === undefined
-                              ? '—'
-                              : t('status.milliseconds', {
-                                  value: formatNumber(snapshot.database.latencyMs, COMPANY),
-                                }),
-                          ],
-                        ]
-                      : []
-                  }
-                />
-              </div>
-
-              <p className="mt-4 text-xs text-black/60" data-testid="last-checked">
-                {snapshot.checkedAt
-                  ? t('status.lastChecked', { time: formatTime(snapshot.checkedAt, COMPANY) })
-                  : t('status.checkingServices')}
-              </p>
-              <p className="mt-1 text-xs text-black/60">
-                {t('status.companyContext', { locale: COMPANY.locale, timeZone: COMPANY.timeZone })}
-              </p>
-            </section>
-          </div>
+          )}
         </main>
       </div>
     </div>
@@ -259,13 +308,71 @@ function Brand() {
   );
 }
 
+/** The active tenant, always visible (UX-SEC-07), with the switcher for multi-tenant users. */
+function TenantBadge(props: { session: SessionInfo; onSwitch: (() => void) | undefined }) {
+  const { t } = useTranslation();
+  const tenant = props.session.activeTenant;
+  return (
+    <div className="flex min-w-0 items-center gap-3 text-sm">
+      <span className="text-black/60">{t('tenant.active')}</span>
+      <span className="min-w-0 truncate font-semibold" data-testid="active-tenant">
+        {tenant?.name ?? '—'}
+      </span>
+      {props.onSwitch && (
+        <button
+          type="button"
+          onClick={props.onSwitch}
+          data-testid="switch-tenant"
+          className="shrink-0 rounded border border-black/30 px-2 py-0.5 text-xs font-medium hover:border-black"
+        >
+          {t('tenant.switch')}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function AccountBlock(props: AppProps & { tone: 'dark' | 'light' }) {
+  const { t } = useTranslation();
+  const muted = props.tone === 'dark' ? 'text-white/60' : 'text-black/60';
+  const button =
+    props.tone === 'dark'
+      ? 'border-white/40 text-white hover:bg-white/10'
+      : 'border-black/30 text-black hover:border-black';
+  return (
+    <div className="flex min-w-0 items-center gap-3 text-sm">
+      <span className="min-w-0">
+        <span className="block truncate font-semibold" data-testid="user-name">
+          {props.session.identity.displayName}
+        </span>
+        <span className={`block truncate text-xs ${muted}`}>{props.session.identity.email}</span>
+      </span>
+      <button
+        type="button"
+        onClick={props.onSignOut}
+        data-testid="sign-out"
+        className={`shrink-0 rounded border px-3 py-1 text-xs font-semibold ${button}`}
+      >
+        {t('auth.signOut')}
+      </button>
+    </div>
+  );
+}
+
 /** UX-L10N-04: switching applies immediately, without a reload. */
-function LanguageSwitch({ tone }: { tone: 'dark' | 'light' }) {
+export function LanguageSwitch({
+  tone,
+  onChange,
+}: {
+  tone: 'dark' | 'light';
+  onChange?: (lang: string) => void;
+}) {
   const { t, i18n } = useTranslation();
   const current: Language = isLanguage(i18n.language) ? i18n.language : 'en';
   const choose = (lang: Language) => {
     void i18n.changeLanguage(lang);
     rememberLanguage(window.localStorage, lang);
+    onChange?.(lang);
   };
   const frame = tone === 'dark' ? 'border-white/40' : 'border-black/20';
   return (

@@ -5,7 +5,14 @@ import { CATALOGS, createI18n, LANGUAGES, rememberLanguage, storedLanguage } fro
 /** FR-L10N-01 completeness check (runs in CI) and fallback behavior for the UI catalogs. */
 
 // Identical in both languages by design (proper nouns, technical abbreviations, own-name labels).
-const SAME_IN_BOTH = new Set(['app.menu', 'language.en', 'language.id', 'status.api']);
+// Loanwords and names that Indonesian uses unchanged.
+const SAME_IN_BOTH = new Set([
+  'app.menu',
+  'language.en',
+  'language.id',
+  'status.api',
+  'auth.email',
+]);
 
 const valueAt = (tree: object, key: string) =>
   key.split('.').reduce<unknown>((o, k) => (o as Record<string, unknown> | undefined)?.[k], tree);
