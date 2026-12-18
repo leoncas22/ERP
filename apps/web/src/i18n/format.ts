@@ -38,8 +38,22 @@ export function formatNumber(value: number, ctx: CompanyFormatContext, fractionD
   }).format(value);
 }
 
+/**
+ * Display decimals per currency, set explicitly so output does not depend on the ICU/CLDR
+ * version of the browser or Node runtime. IDR is shown without decimals (R-10, UX-TYP-03,
+ * UX-L10N-03); other currencies fall back to the ISO 4217 minor unit Intl reports.
+ */
+export const CURRENCY_DISPLAY_DECIMALS: Readonly<Record<string, number>> = Object.freeze({
+  IDR: 0,
+});
+
 export function formatMoney(value: number, ctx: CompanyFormatContext): string {
-  return new Intl.NumberFormat(ctx.locale, { style: 'currency', currency: ctx.currency }).format(
-    value,
-  );
+  const digits = CURRENCY_DISPLAY_DECIMALS[ctx.currency];
+  return new Intl.NumberFormat(ctx.locale, {
+    style: 'currency',
+    currency: ctx.currency,
+    ...(digits === undefined
+      ? {}
+      : { minimumFractionDigits: digits, maximumFractionDigits: digits }),
+  }).format(value);
 }
