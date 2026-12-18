@@ -1,4 +1,4 @@
-# STOCKWISE local development environment (P0.1).
+# STOCKWISE local development environment (P0.1; worker added in P0.3).
 # Usage: cp .env.example .env  (set POSTGRES_PASSWORD), then: docker compose up --build
 name: stockwise
 
@@ -51,6 +51,36 @@ services:
       # refuses to start otherwise (src/db/runtime-role.ts).
       DATABASE_URL: postgres://app_runtime:${DB_RUNTIME_PASSWORD}@db:5432/${POSTGRES_DB:-stockwise}
       DB_READY_TIMEOUT_MS: ${DB_READY_TIMEOUT_MS:-2000}
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  # Background jobs (Graphile Worker, ADR-005): the API image with another entry point, the same
+  # least-privilege runtime role, and a heartbeat file that the healthcheck watches.
+  worker:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    command: ['node', 'apps/api/dist/worker.js']
+    environment:
+      NODE_ENV: production
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      DATABASE_URL: postgres://app_runtime:${DB_RUNTIME_PASSWORD}@db:5432/${POSTGRES_DB:-stockwise}
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-4}
+      WORKER_HEARTBEAT_FILE: /tmp/stockwise-worker.heartbeat
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "const s=require('fs').statSync('/tmp/stockwise-worker.heartbeat');process.exit(Date.now()-s.mtimeMs<30000?0:1)"
+      interval: 10s
+      timeout: 3s
+      start_period: 20s
+      retries: 3
+    restart: unless-stopped
     depends_on:
       db:
         condition: service_healthy

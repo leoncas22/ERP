@@ -1,0 +1,138 @@
+import { type Kysely, sql, type Transaction } from 'kysely';
+import type { z } from 'zod';
+import { JOB_SCHEMA } from '../db/job-schema.js';
+import type { Database } from '../db/schema.js';
+import { CORRELATION_ID, isUuid } from '../kernel/identity.js';
+import type {
+  SystemEnvelope,
+  SystemJobDefinition,
+  TenantEnvelope,
+  TenantJobDefinition,
+} from './define.js';
+
+/**
+ * Transactional enqueue (ADR-005). A tenant job is added with the caller's tenant transaction,
+ * so it exists only if the business change commits. The tenant id written into the envelope
+ * is read from the transaction's tenant context, never taken from the caller.
+ */
+
+export class JobEnqueueError extends Error {
+  constructor(
+    readonly code: 'NOT_IN_TRANSACTION' | 'INVALID_DATA' | 'INVALID_INPUT',
+    readonly job: string,
+    readonly issues: { path: string; code: string }[] = [],
+  ) {
+    super(`enqueue ${job}: ${code}`);
+    this.name = 'JobEnqueueError';
+  }
+}
+
+export interface EnqueueOptions {
+  correlationId: string;
+  initiatingActorId?: string;
+  companyId?: string;
+  runAt?: Date;
+  /** De-duplication key, scoped to the tenant automatically. */
+  jobKey?: string;
+}
+
+function validData<S extends z.ZodType>(
+  job: { name: string; data: S },
+  data: z.input<S>,
+): z.output<S> {
+  const parsed = job.data.safeParse(data);
+  if (!parsed.success) {
+    // Issue paths and codes only: never the rejected values.
+    throw new JobEnqueueError(
+      'INVALID_DATA',
+      job.name,
+      parsed.error.issues.map((i) => ({ path: i.path.join('.'), code: i.code })),
+    );
+  }
+  return parsed.data;
+}
+
+async function addJob(
+  db: Kysely<Database> | Transaction<Database>,
+  name: string,
+  payload: object,
+  maxAttempts: number,
+  runAt: Date | undefined,
+  jobKey: string | undefined,
+): Promise<string> {
+  const schema = sql.id(JOB_SCHEMA);
+  const r = await sql<{ id: string }>`
+    select (j).id::text as id
+    from ${schema}.add_job(
+      identifier => ${name},
+      payload => ${JSON.stringify(payload)}::json,
+      max_attempts => ${maxAttempts}::int,
+      run_at => ${runAt ?? null}::timestamptz,
+      job_key => ${jobKey ?? null}::text
+    ) j`.execute(db);
+  const id = r.rows[0]?.id;
+  if (!id) throw new Error(`enqueue ${name}: no job returned`);
+  return id;
+}
+
+export async function enqueueTenantJob<S extends z.ZodType, DB extends Database>(
+  tx: Transaction<DB>,
+  job: TenantJobDefinition<S>,
+  data: z.input<S>,
+  opts: EnqueueOptions,
+): Promise<{ jobId: string }> {
+  if (!tx.isTransaction) throw new JobEnqueueError('NOT_IN_TRANSACTION', job.name);
+  if (!CORRELATION_ID.test(opts.correlationId))
+    throw new JobEnqueueError('INVALID_INPUT', job.name);
+  if (opts.initiatingActorId !== undefined && !isUuid(opts.initiatingActorId)) {
+    throw new JobEnqueueError('INVALID_INPUT', job.name);
+  }
+  if (opts.companyId !== undefined && !isUuid(opts.companyId)) {
+    throw new JobEnqueueError('INVALID_INPUT', job.name);
+  }
+  const value = validData(job, data);
+  const db = tx as unknown as Transaction<Database>;
+  // Fails with 42501 when the transaction has no tenant context.
+  const ctx = await sql<{
+    tenant_id: string;
+  }>`select kernel.current_tenant_id() as tenant_id`.execute(db);
+  const tenantId = ctx.rows[0]?.tenant_id;
+  if (!tenantId) throw new Error(`enqueue ${job.name}: tenant context unavailable`);
+
+  const envelope: TenantEnvelope = {
+    v: 1,
+    tenantId,
+    correlationId: opts.correlationId,
+    data: value,
+    ...(opts.companyId ? { companyId: opts.companyId } : {}),
+    ...(opts.initiatingActorId ? { initiatingActorId: opts.initiatingActorId } : {}),
+  };
+  const jobKey = opts.jobKey === undefined ? undefined : `${tenantId}:${job.name}:${opts.jobKey}`;
+  const jobId = await addJob(db, job.name, envelope, job.maxAttempts, opts.runAt, jobKey);
+  return { jobId };
+}
+
+export async function enqueueSystemJob<S extends z.ZodType, DB extends Database>(
+  db: Kysely<DB> | Transaction<DB>,
+  job: SystemJobDefinition<S>,
+  data: z.input<S>,
+  opts: { correlationId: string; runAt?: Date; jobKey?: string },
+): Promise<{ jobId: string }> {
+  if (!CORRELATION_ID.test(opts.correlationId))
+    throw new JobEnqueueError('INVALID_INPUT', job.name);
+  const envelope: SystemEnvelope = {
+    v: 1,
+    correlationId: opts.correlationId,
+    data: validData(job, data),
+  };
+  const jobKey = opts.jobKey === undefined ? undefined : `system:${job.name}:${opts.jobKey}`;
+  const jobId = await addJob(
+    db as unknown as Kysely<Database>,
+    job.name,
+    envelope,
+    job.maxAttempts,
+    opts.runAt,
+    jobKey,
+  );
+  return { jobId };
+}

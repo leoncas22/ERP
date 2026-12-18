@@ -17,10 +17,8 @@ export interface CreateDbOptions {
   maxConnections?: number;
 }
 
-export function createDb<DB = Database>(
-  databaseUrl: string,
-  opts: CreateDbOptions = {},
-): Kysely<DB> {
+/** A node-postgres pool with the project defaults (also handed to Graphile Worker). */
+export function createPgPool(databaseUrl: string, opts: CreateDbOptions = {}): pg.Pool {
   const pool = new pg.Pool({
     connectionString: databaseUrl,
     max: opts.maxConnections ?? 10,
@@ -29,7 +27,23 @@ export function createDb<DB = Database>(
     application_name: opts.applicationName ?? 'stockwise-api',
   });
   pool.on('error', (error) => opts.onIdleClientError?.(error));
-  return new Kysely<DB>({ dialect: new PostgresDialect({ pool }) });
+  // A connection can also fail while checked out between queries; without a listener that
+  // error would crash the process. It is not logged here: an idle client's error is already
+  // re-emitted (and logged) by the pool, and a busy client's error fails its pending query.
+  // (Graphile Worker also requires both handlers on pools it is given.)
+  pool.on('connect', (client) => {
+    client.on('error', () => undefined);
+  });
+  return pool;
+}
+
+export function createDb<DB = Database>(
+  databaseUrl: string,
+  opts: CreateDbOptions = {},
+): Kysely<DB> {
+  return new Kysely<DB>({
+    dialect: new PostgresDialect({ pool: createPgPool(databaseUrl, opts) }),
+  });
 }
 
 export type DatabaseProbeResult =

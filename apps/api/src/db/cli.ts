@@ -8,13 +8,15 @@ import {
   type RolePasswords,
   urlForRole,
 } from './bootstrap.js';
+import { grantJobRuntime, JOB_SCHEMA, migrateJobSchema } from './job-schema.js';
 import { migrateToLatest, migrationStatus } from './migrate.js';
 
 /**
  * Database administration CLI (docs/09-database-design.md §6–7).
  *
  *   bootstrap  roles and database grants      (needs DATABASE_ADMIN_URL + DB_*_PASSWORD)
- *   migrate    apply pending migrations       (connects as app_owner)
+ *   migrate    apply pending migrations       (connects as app_owner): application SQL
+ *              migrations, then the Graphile Worker job schema, then runtime grants
  *   setup      bootstrap, then migrate        (used by the Compose "migrate" service)
  *   status     list migrations and when they ran
  *
@@ -79,12 +81,16 @@ async function bootstrap(env: Env): Promise<void> {
 }
 
 async function migrate(env: Env): Promise<void> {
-  const applied = await withDb(ownerUrl(env), (db) => migrateToLatest(db));
+  const url = ownerUrl(env);
+  const applied = await withDb(url, (db) => migrateToLatest(db));
   log(
     applied.length === 0
       ? 'migrate: database is up to date'
       : `migrate: applied ${applied.join(', ')}`,
   );
+  await migrateJobSchema(url);
+  await withDb(url, (db) => grantJobRuntime(db));
+  log(`migrate: job schema ${JOB_SCHEMA} is current; runtime grants applied`);
 }
 
 async function status(env: Env): Promise<void> {
