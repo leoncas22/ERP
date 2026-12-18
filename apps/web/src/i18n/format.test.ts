@@ -31,9 +31,11 @@ describe('company formatting', () => {
 
   it('uses Indonesian separators for numbers and money', () => {
     expect(formatNumber(1234567.891, DEFAULT_COMPANY_CONTEXT, 2)).toBe('1.234.567,89');
-    expect(formatMoney(1234567.5, DEFAULT_COMPANY_CONTEXT).replace(/\s/g, ' ')).toBe(
-      'Rp 1.234.567,50',
-    );
+    // IDR is displayed with 0 decimals (R-10, UX-TYP-03), whatever the runtime's ICU data says.
+    const money = (v: number) => formatMoney(v, DEFAULT_COMPANY_CONTEXT).replace(/\s/g, ' ');
+    expect(money(1500000)).toBe('Rp 1.500.000');
+    expect(money(1234567.5)).toBe('Rp 1.234.568');
+    expect(money(-2500)).toMatch(/^[-\u2212]Rp 2\.500$/);
   });
 
   it('follows another company locale when configured', () => {
