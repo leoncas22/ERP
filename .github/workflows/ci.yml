@@ -58,6 +58,8 @@ jobs:
           DB_OWNER_PASSWORD: compose-config-check-owner # secret-scan:allow
           DB_RUNTIME_PASSWORD: compose-config-check-runtime # secret-scan:allow
           DB_PLATFORM_PASSWORD: compose-config-check-platform # secret-scan:allow
+          MFA_ENCRYPTION_KEYS: k1:Y29tcG9zZS1jb25maWctY2hlY2staW52YWxpZC1rZXk= # secret-scan:allow
+          MFA_ACTIVE_KEY_ID: k1
         run: docker compose config --quiet
 
   # PostgreSQL 15 is the oldest supported server (08 §13.3): the migrations, RLS and

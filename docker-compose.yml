@@ -1,4 +1,4 @@
-# STOCKWISE local development environment (P0.1; worker added in P0.3).
+# STOCKWISE local development environment (P0.1; worker added in P0.3; authentication P0.4).
 # Usage: cp .env.example .env  (set POSTGRES_PASSWORD), then: docker compose up --build
 name: stockwise
 
@@ -51,6 +51,16 @@ services:
       # refuses to start otherwise (src/db/runtime-role.ts).
       DATABASE_URL: postgres://app_runtime:${DB_RUNTIME_PASSWORD}@db:5432/${POSTGRES_DB:-stockwise}
       DB_READY_TIMEOUT_MS: ${DB_READY_TIMEOUT_MS:-2000}
+      # Authentication (P0.4). Origins allowed to send state-changing requests (CSRF check).
+      APP_ORIGINS: http://localhost:${WEB_HOST_PORT:-8080}
+      # PD-04: only the Caddy edge (fixed address on the "edge" network) may supply the client
+      # address in X-Forwarded-For. Any other peer's forwarded headers are ignored.
+      TRUSTED_PROXIES: ${EDGE_PROXY_IP:-172.31.250.2}
+      MFA_ENCRYPTION_KEYS: ${MFA_ENCRYPTION_KEYS:?Set MFA_ENCRYPTION_KEYS in .env (see .env.example)}
+      MFA_ACTIVE_KEY_ID: ${MFA_ACTIVE_KEY_ID:?Set MFA_ACTIVE_KEY_ID in .env (see .env.example)}
+    networks:
+      - default
+      - edge
     depends_on:
       db:
         condition: service_healthy
@@ -93,9 +103,24 @@ services:
       dockerfile: apps/web/Dockerfile
     ports:
       - '127.0.0.1:${WEB_HOST_PORT:-8080}:8080'
+    # The edge proxy reaches only the API (not the database), from a fixed address that the API
+    # trusts for X-Forwarded-For (TRUSTED_PROXIES).
+    networks:
+      edge:
+        ipv4_address: ${EDGE_PROXY_IP:-172.31.250.2}
     depends_on:
       api:
         condition: service_healthy
+
+networks:
+  default: {}
+  edge:
+    ipam:
+      config:
+        # Dynamic addresses come from ip_range only, so the proxy's fixed address never collides.
+        - subnet: ${EDGE_SUBNET:-172.31.250.0/28}
+          ip_range: ${EDGE_DYNAMIC_RANGE:-172.31.250.8/29}
+          gateway: ${EDGE_GATEWAY:-172.31.250.1}
 
 volumes:
   db-data:
