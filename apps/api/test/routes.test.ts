@@ -1,41 +1,122 @@
+import type { Kysely } from 'kysely';
 import { describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
+import type { Database } from '../src/db/schema.js';
 import { establishTenantContext, TenantContextError } from '../src/db/tenant-context.js';
+import { parseKeyring } from '../src/iam/crypto.js';
+import { createMemoryLimiter } from '../src/iam/rate-limit.js';
+import { AuthService } from '../src/iam/service.js';
 
 /**
- * P0.2 exposes no route that creates or selects a tenant context (PO instruction; BR-TEN-02).
- * Tenant context is established only by trusted server code.
+ * HTTP surface (P0.2 → P0.4). No route lets a client create or choose a tenant context: the
+ * only tenant selector (`POST /auth/tenant`) needs an authenticated session and is checked
+ * against that identity's memberships (BR-TEN-02). Requests without a session never reach a
+ * database path (the fake database below throws if touched).
  */
-describe('HTTP surface in P0.2', () => {
-  it('registers only the health and readiness routes', async () => {
-    const app = buildApp({
-      config: { logLevel: 'silent', version: 'test' },
-      logger: false,
-      probe: { check: () => Promise.resolve({ status: 'up', latencyMs: 0 }) },
-    });
-    await app.ready();
-    const routes = app.printRoutes({ commonPrefix: false });
-    await app.close();
-    const paths = [...routes.matchAll(/(\/[\w/.-]*)\s\(/g)].map((m) => m[1]);
+
+const ORIGIN = 'http://app.test';
+const SAME_ORIGIN = { origin: ORIGIN, 'x-stockwise-request': '1' } as const;
+
+/** Full paths from Fastify's route tree (children print relative to their parent). */
+function routePaths(tree: string): string[] {
+  const stack: { indent: number; path: string }[] = [];
+  const out: string[] = [];
+  for (const line of tree.split('\n')) {
+    const m = /^([\s│├└─]*)([\w/.-]+)\s\(/.exec(line);
+    if (!m) continue;
+    const indent = m[1]!.length;
+    while (stack.length && stack[stack.length - 1]!.indent >= indent) stack.pop();
+    const path = (stack[stack.length - 1]?.path ?? '') + m[2]!;
+    stack.push({ indent, path });
+    out.push(path);
+  }
+  return out;
+}
+
+function app(withAuth = true) {
+  const untouchable = new Proxy(
+    {},
+    {
+      get() {
+        throw new Error('database must not be reached without a session');
+      },
+    },
+  ) as Kysely<Database>;
+  const service = new AuthService({
+    db: untouchable,
+    limiter: createMemoryLimiter(),
+    keyring: parseKeyring(`t1:${Buffer.alloc(32, 7).toString('base64')}`, 't1'),
+  });
+  return buildApp({
+    config: { logLevel: 'silent', version: 'test' },
+    logger: false,
+    probe: { check: () => Promise.resolve({ status: 'up', latencyMs: 0 }) },
+    allowedOrigins: [ORIGIN],
+    ...(withAuth ? { auth: { service, db: untouchable } } : {}),
+  });
+}
+
+describe('HTTP surface in P0.4', () => {
+  it('registers only health, readiness, authentication and the current-tenant read', async () => {
+    const a = app();
+    await a.ready();
+    const routes = a.printRoutes({ commonPrefix: false });
+    await a.close();
+    const paths = routePaths(routes);
+    expect(new Set(paths)).toEqual(
+      new Set([
+        '/api/v1/health',
+        '/api/v1/ready',
+        '/api/v1/auth/sign-in',
+        '/api/v1/auth/sign-out',
+        '/api/v1/auth/refresh',
+        '/api/v1/auth/session',
+        '/api/v1/auth/mfa/verify',
+        '/api/v1/auth/mfa/recovery',
+        '/api/v1/auth/mfa/enrollment',
+        '/api/v1/auth/mfa/enrollment/confirm',
+        '/api/v1/auth/mfa/recovery-codes',
+        '/api/v1/auth/password',
+        '/api/v1/auth/tenant',
+        '/api/v1/auth/preferences',
+        '/api/v1/tenant',
+      ]),
+    );
+  });
+
+  it('without authentication wiring only health and readiness exist', async () => {
+    const a = app(false);
+    await a.ready();
+    const routes = a.printRoutes({ commonPrefix: false });
+    await a.close();
+    const paths = routePaths(routes);
     expect(new Set(paths)).toEqual(new Set(['/api/v1/health', '/api/v1/ready']));
   });
 
   it('a client-supplied tenant header or body does not reach any tenant data path', async () => {
-    const app = buildApp({
-      config: { logLevel: 'silent', version: 'test' },
-      logger: false,
-      probe: { check: () => Promise.resolve({ status: 'up', latencyMs: 0 }) },
-    });
+    const a = app();
+    const forged = '00000000-0000-4000-8000-000000000000';
     for (const url of ['/api/v1/tenants', '/api/v1/tenant-context', '/api/v1/dev/tenant']) {
-      const res = await app.inject({
+      const res = await a.inject({
         method: 'POST',
         url,
-        headers: { 'x-tenant-id': '00000000-0000-4000-8000-000000000000' },
-        payload: { tenantId: '00000000-0000-4000-8000-000000000000' },
+        headers: { ...SAME_ORIGIN, 'x-tenant-id': forged },
+        payload: { tenantId: forged },
       });
       expect(res.statusCode, url).toBe(404);
     }
-    await app.close();
+    // The real selector and the tenant read require a session; the forged id is ignored.
+    const select = await a.inject({
+      method: 'POST',
+      url: '/api/v1/auth/tenant',
+      headers: { ...SAME_ORIGIN, 'x-tenant-id': forged },
+      payload: { tenantId: forged },
+    });
+    expect(select.statusCode).toBe(401);
+    const read = await a.inject({ url: '/api/v1/tenant', headers: { 'x-tenant-id': forged } });
+    expect(read.statusCode).toBe(401);
+    expect(read.json<{ error: { code: string } }>().error.code).toBe('UNAUTHENTICATED');
+    await a.close();
   });
 });
 

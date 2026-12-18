@@ -25,6 +25,7 @@ const EXPECTED = [
   '0002_tenant_registry',
   '0003_idempotency_records',
   '0004_audit_events',
+  '0005_iam_authentication',
 ];
 
 describe.skipIf(!it_db)('migrations (real PostgreSQL, app_owner role)', () => {
@@ -53,7 +54,7 @@ describe.skipIf(!it_db)('migrations (real PostgreSQL, app_owner role)', () => {
 
   async function schemas(db: Kysely<unknown>): Promise<string[]> {
     const r = await sql<{ nspname: string }>`
-      select nspname from pg_namespace where nspname in ('audit', 'kernel', 'tenancy') order by 1`.execute(
+      select nspname from pg_namespace where nspname in ('audit', 'iam', 'kernel', 'tenancy') order by 1`.execute(
       db,
     );
     return r.rows.map((x) => x.nspname);
@@ -77,7 +78,7 @@ describe.skipIf(!it_db)('migrations (real PostgreSQL, app_owner role)', () => {
     const status = await migrationStatus(owner);
     expect(status.map((s) => s.name)).toEqual(EXPECTED);
     expect(status.every((s) => s.executedAt instanceof Date)).toBe(true);
-    expect(await schemas(owner)).toEqual(['audit', 'kernel', 'tenancy']);
+    expect(await schemas(owner)).toEqual(['audit', 'iam', 'kernel', 'tenancy']);
   });
 
   it('upgrades stepwise and keeps existing data', async () => {
@@ -123,7 +124,7 @@ describe.skipIf(!it_db)('migrations (real PostgreSQL, app_owner role)', () => {
     };
     await expect(migrateToLatest(owner, broken)).rejects.toBeInstanceOf(MigrationError);
 
-    expect(await schemas(owner)).toEqual([]); // 0001-0004 and the half-done table rolled back
+    expect(await schemas(owner)).toEqual([]); // 0001-0005 and the half-done table rolled back
     expect((await migrationStatus(owner)).every((s) => s.executedAt === undefined)).toBe(true);
 
     expect(await migrateToLatest(owner)).toEqual(EXPECTED);
@@ -136,7 +137,7 @@ describe.skipIf(!it_db)('migrations (real PostgreSQL, app_owner role)', () => {
     expect(String(result.error)).toMatch(/forward-only/);
     const status = await migrationStatus(owner);
     expect(status.every((s) => s.executedAt instanceof Date)).toBe(true);
-    expect(await schemas(owner)).toEqual(['audit', 'kernel', 'tenancy']);
+    expect(await schemas(owner)).toEqual(['audit', 'iam', 'kernel', 'tenancy']);
   });
 
   it('the bootstrap creates the three roles with no elevated attributes', async () => {

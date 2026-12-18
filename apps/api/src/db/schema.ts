@@ -1,7 +1,7 @@
 import type { ColumnType, Generated } from 'kysely';
 
 /**
- * Kysely table types for the P0.2–P0.3 slices (docs/09-database-design.md §5).
+ * Kysely table types for the P0.2–P0.4 slices (docs/09-database-design.md §5).
  * Keys are schema-qualified because every module owns its own PostgreSQL schema (08 §4.1).
  */
 
@@ -56,8 +56,111 @@ export interface AuditEventsTable {
   metadata: ColumnType<unknown, string, never>;
 }
 
+// ---- IAM (0005; 09 §5.6–5.9) -------------------------------------------------------------
+
+export type IdentityStatus = 'ACTIVE' | 'DISABLED';
+export type MembershipStatus = 'ACTIVE' | 'DISABLED';
+export type SessionAuthState =
+  'MFA_PENDING' | 'MFA_ENROLLMENT_REQUIRED' | 'MFA_REENROLLMENT_REQUIRED' | 'AUTHENTICATED';
+
+export interface IdentitiesTable {
+  id: Generated<string>;
+  email: string;
+  display_name: string;
+  password_hash: string;
+  password_changed_at: Generated<Date>;
+  status: Generated<IdentityStatus>;
+  preferred_language: Generated<LanguageCode>;
+  created_at: Generated<Date>;
+  updated_at: Generated<Date>;
+}
+
+export interface MembershipsTable {
+  tenant_id: Generated<string>;
+  id: Generated<string>;
+  identity_id: string;
+  status: Generated<MembershipStatus>;
+  privileged: Generated<boolean>;
+  created_at: Generated<Date>;
+  updated_at: Generated<Date>;
+}
+
+export interface SessionsTable {
+  id: Generated<string>;
+  identity_id: string;
+  access_token_hash: Buffer;
+  access_expires_at: Date;
+  refresh_token_hash: Buffer;
+  refresh_expires_at: Date;
+  absolute_expires_at: Date;
+  auth_state: SessionAuthState;
+  mfa_verified_at: Date | null;
+  active_tenant_id: string | null;
+  ip: string | null;
+  user_agent: string | null;
+  created_at: Generated<Date>;
+  rotated_at: Generated<Date>;
+  revoked_at: Date | null;
+  revoked_reason: string | null;
+}
+
+export interface RotatedRefreshTokensTable {
+  token_hash: Buffer;
+  session_id: string;
+  rotated_at: Generated<Date>;
+}
+
+export type TotpFactorStatus = 'PENDING' | 'ACTIVE';
+
+export interface TotpFactorsTable {
+  id: Generated<string>;
+  identity_id: string;
+  status: TotpFactorStatus;
+  key_id: string;
+  secret_encrypted: Buffer;
+  /** bigint: node-postgres returns it as a string. */
+  last_used_step: ColumnType<string | null, number | null, number | null>;
+  created_at: Generated<Date>;
+  confirmed_at: Date | null;
+}
+
+export interface RecoveryCodesTable {
+  id: Generated<string>;
+  identity_id: string;
+  salt: Buffer;
+  code_hash: Buffer;
+  created_at: Generated<Date>;
+  used_at: Date | null;
+}
+
+export type SecurityActorType = 'user' | 'anonymous' | 'service';
+
+/** Append-only (0005). The runtime role can only INSERT. */
+export interface SecurityEventsTable {
+  id: string;
+  occurred_at: Generated<Date>;
+  actor_type: SecurityActorType;
+  actor_id: string | null;
+  action: string;
+  outcome: 'success' | 'failure';
+  target_type: string;
+  target_id: string | null;
+  context_tenant_id: string | null;
+  correlation_id: string;
+  ip: string | null;
+  user_agent: string | null;
+  metadata: ColumnType<unknown, string, never>;
+}
+
 export interface Database {
   'tenancy.tenants': TenantsTable;
   'kernel.idempotency_records': IdempotencyRecordsTable;
   'audit.audit_events': AuditEventsTable;
+  'iam.identities': IdentitiesTable;
+  'iam.memberships': MembershipsTable;
+  'iam.sessions': SessionsTable;
+  'iam.rotated_refresh_tokens': RotatedRefreshTokensTable;
+  'iam.totp_factors': TotpFactorsTable;
+  'iam.recovery_codes': RecoveryCodesTable;
+  'audit.security_events': SecurityEventsTable;
 }

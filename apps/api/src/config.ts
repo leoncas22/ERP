@@ -1,4 +1,6 @@
+import { isIP } from 'node:net';
 import { z } from 'zod';
+import { KeyringError, parseKeyring, type SecretKeyring } from './iam/crypto.js';
 
 /**
  * Environment configuration. Parsed once at startup and validated strictly:
@@ -88,4 +90,81 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     dbReadyTimeoutMs: e.DB_READY_TIMEOUT_MS,
     version: e.APP_VERSION,
   });
+}
+
+// ---- Authentication (P0.4) --------------------------------------------------------------
+
+export type AuthConfig = Readonly<{
+  /** Origins allowed to send state-changing requests (CSRF). */
+  appOrigins: readonly string[];
+  /** Proxies whose X-Forwarded-For is trusted (IPs or CIDRs); empty = trust none (PD-04). */
+  trustedProxies: readonly string[];
+  /** TOTP secret encryption keys (08 §12.6). */
+  mfaKeyring: SecretKeyring;
+}>;
+
+const DEV_ORIGINS = 'http://localhost:5173,http://localhost:8080';
+
+function isProxyEntry(v: string): boolean {
+  const [addr, bits, extra] = v.split('/');
+  if (extra !== undefined || !addr || isIP(addr) === 0) return false;
+  if (bits === undefined) return true;
+  const n = Number(bits);
+  return Number.isInteger(n) && n >= 0 && n <= (isIP(addr) === 4 ? 32 : 128);
+}
+
+function isOrigin(value: string): boolean {
+  try {
+    const u = new URL(value);
+    return (
+      (u.protocol === 'https:' || u.protocol === 'http:') && u.origin === value.replace(/\/$/, '')
+    );
+  } catch {
+    return false;
+  }
+}
+
+const list = (v: string | undefined) =>
+  (v ?? '')
+    .split(',')
+    .map((x) => x.trim())
+    .filter(Boolean);
+
+const AuthEnvSchema = z.object({
+  NODE_ENV: EnvSchema.shape.NODE_ENV,
+  APP_ORIGINS: z.string().optional(),
+  TRUSTED_PROXIES: z.string().optional(),
+  MFA_ENCRYPTION_KEYS: z.string().min(1, 'MFA_ENCRYPTION_KEYS is required'),
+  MFA_ACTIVE_KEY_ID: z.string().min(1, 'MFA_ACTIVE_KEY_ID is required'),
+});
+
+export function loadAuthConfig(env: NodeJS.ProcessEnv = process.env): AuthConfig {
+  const parsed = AuthEnvSchema.safeParse(env);
+  if (!parsed.success) throw new ConfigError(issues(parsed.error));
+  const e = parsed.data;
+  const problems: string[] = [];
+
+  if (e.NODE_ENV === 'production' && !e.APP_ORIGINS)
+    problems.push('APP_ORIGINS: required in production');
+  const appOrigins = list(e.APP_ORIGINS ?? DEV_ORIGINS);
+  for (const o of appOrigins) {
+    if (!isOrigin(o))
+      problems.push('APP_ORIGINS: each entry must be an origin like https://erp.example.com');
+  }
+  if (appOrigins.length === 0) problems.push('APP_ORIGINS: at least one origin is required');
+
+  const trustedProxies = list(e.TRUSTED_PROXIES);
+  if (trustedProxies.some((p) => !isProxyEntry(p))) {
+    problems.push('TRUSTED_PROXIES: each entry must be an IP address or CIDR');
+  }
+
+  let mfaKeyring: SecretKeyring | undefined;
+  try {
+    mfaKeyring = parseKeyring(e.MFA_ENCRYPTION_KEYS, e.MFA_ACTIVE_KEY_ID);
+  } catch (err) {
+    if (!(err instanceof KeyringError)) throw err;
+    problems.push(`MFA_ENCRYPTION_KEYS: ${err.message}`);
+  }
+  if (problems.length > 0 || !mfaKeyring) throw new ConfigError([...new Set(problems)]);
+  return Object.freeze({ appOrigins, trustedProxies, mfaKeyring });
 }

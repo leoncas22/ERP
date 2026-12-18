@@ -1,0 +1,36 @@
+/**
+ * P0.4 authentication values (strategy §2.4 P0-critical subset; ADR-006). Proposed in the
+ * P0.4 report for PO approval; the numbers live here only, so a change is one edit plus tests.
+ */
+export const SESSION_POLICY = {
+  /** Access token (cookie) lifetime. Short: a stolen cookie is useful only briefly. */
+  accessTtlMs: 10 * 60_000,
+  /** Idle timeout: the refresh token expires this long after the last refresh or sign-in. */
+  idleTimeoutMs: 30 * 60_000,
+  /** Absolute timeout: no session outlives this, whatever the activity. */
+  absoluteTimeoutMs: 12 * 60 * 60_000,
+  /** Sign-in steps (password → MFA → enrollment) must finish within this window. */
+  pendingTimeoutMs: 10 * 60_000,
+} as const;
+
+/**
+ * Rate limits (NFR-SEC-07, MFA-09; NIST SP 800-63B (rate limiting) caps consecutive failures per
+ * account at 100; these are far stricter). Fixed windows: once `points` failures are counted,
+ * further attempts are refused until the window ends.
+ */
+export const RATE_LIMITS = {
+  /** Failed sign-ins per (account, IP). */
+  loginAccountIp: { points: 5, durationMs: 15 * 60_000 },
+  /** Failed sign-ins per account from any IP: slows distributed guessing, bounded lockout. */
+  loginAccount: { points: 20, durationMs: 60 * 60_000 },
+  /** All sign-in attempts per IP (credential stuffing across accounts). */
+  loginIp: { points: 100, durationMs: 15 * 60_000 },
+  /** Failed TOTP verifications per identity. */
+  totp: { points: 5, durationMs: 15 * 60_000 },
+  /** Failed recovery-code attempts per identity: exhausting it locks the factor (MFA-09). */
+  recovery: { points: 5, durationMs: 60 * 60_000 },
+  /** Failed current-password checks on password change, per identity. */
+  passwordChange: { points: 5, durationMs: 15 * 60_000 },
+} as const;
+
+export type RateLimitName = keyof typeof RATE_LIMITS;

@@ -61,6 +61,13 @@ export const ERROR_HTTP_STATUS = {
   MFA_FACTOR_LOCKED: 423,
   MFA_RESET_PATH_P_REQUIRED: 403,
   MFA_SELF_RESET_FORBIDDEN: 403,
+  // Authentication and sessions (P0.4; ADR-006)
+  AUTH_INVALID_CREDENTIALS: 401,
+  MFA_CODE_INVALID: 401,
+  MFA_ENROLLMENT_REQUIRED: 403,
+  MFA_ALREADY_ENROLLED: 409,
+  CSRF_REJECTED: 403,
+  TENANT_SELECTION_REQUIRED: 409,
   RESERVATION_RELEASED: 409,
   IMPORT_VALIDATION_FAILED: 422,
 } as const satisfies Record<string, number>;
@@ -89,6 +96,8 @@ export class AppError extends Error {
       cause?: unknown;
       /** Overrides the code's default status (framework 4xx errors keep their own status). */
       status?: number;
+      /** RATE_LIMITED / MFA_FACTOR_LOCKED: sent as `Retry-After` (seconds). */
+      retryAfterSeconds?: number;
     } = {},
   ) {
     super(options.detail ?? code, { cause: options.cause });
