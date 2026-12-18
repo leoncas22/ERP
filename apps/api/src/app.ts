@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import cookie from '@fastify/cookie';
+import type { Kysely } from 'kysely';
 import Fastify, {
   type FastifyInstance,
   type FastifyReply,
@@ -7,6 +9,10 @@ import Fastify, {
 } from 'fastify';
 import type { AppConfig } from './config.js';
 import type { DatabaseProbe } from './db.js';
+import type { Database } from './db/schema.js';
+import { registerRequestSecurity } from './iam/http-security.js';
+import { authRoutes } from './iam/routes.js';
+import type { AuthService } from './iam/service.js';
 import { createTranslator, type Language, resolveLanguage } from './i18n/index.js';
 import { AppError, type ErrorCode } from './kernel/errors.js';
 import { loggerOptions } from './kernel/logging.js';
@@ -24,6 +30,18 @@ export interface AppDeps {
   probe: DatabaseProbe;
   /** `false` disables logging (tests); a stream captures it (tests of redaction). */
   logger?: false | { stream: NodeJS.WritableStream };
+  /**
+   * Origins allowed to send state-changing requests (CSRF check). Empty means none: every
+   * POST/PUT/PATCH/DELETE is rejected (fail closed).
+   */
+  allowedOrigins?: readonly string[];
+  /**
+   * Proxies whose X-Forwarded-For is believed (IPs or CIDRs). Empty means none: the client
+   * address is the TCP peer, and forwarded headers are ignored (PD-04).
+   */
+  trustedProxies?: readonly string[];
+  /** Authentication (P0.4). Absent in tests of the bare runtime. */
+  auth?: { service: AuthService; db: Kysely<Database>; now?: () => Date };
 }
 
 export const CORRELATION_HEADER = 'x-correlation-id';
@@ -43,7 +61,9 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   });
   const app = Fastify({
     logger: deps.logger === false ? false : { ...base, ...(deps.logger ?? {}) },
-    trustProxy: false,
+    // Only explicitly configured proxies are trusted (PD-04); with none, req.ip is the peer.
+    trustProxy:
+      deps.trustedProxies && deps.trustedProxies.length > 0 ? [...deps.trustedProxies] : false,
     genReqId: () => randomUUID(),
     requestIdHeader: false,
     logController: new LogController({ requestIdLogLabel: 'correlationId' }),
@@ -53,12 +73,16 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     app.log.warn({ language, key }, 'i18n: missing key, falling back to EN'),
   );
 
+  void app.register(cookie, { hook: 'onRequest' });
+
   app.decorateRequest('language', 'en');
   app.addHook('onRequest', (req, reply, done) => {
     req.language = resolveLanguage(req.headers['accept-language']);
     void reply.header(CORRELATION_HEADER, req.id);
     done();
   });
+  // After the correlation/language hook, so rejections carry both.
+  registerRequestSecurity(app, deps.allowedOrigins ?? []);
 
   const sendError = (req: FastifyRequest, reply: FastifyReply, error: AppError) => {
     const lang = req.language;
@@ -67,6 +91,9 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       code: f.code,
       message: translator.t(lang, `validation.${f.code}`),
     }));
+    if (error.options.retryAfterSeconds !== undefined) {
+      void reply.header('retry-after', String(Math.max(1, error.options.retryAfterSeconds)));
+    }
     void reply
       .code(error.status)
       .header('content-language', lang)
@@ -83,6 +110,12 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   void app.register(
     (api, _opts, done) => {
       healthRoutes(api, { version: deps.config.version, probe: deps.probe });
+      if (deps.auth) {
+        void api.register((scoped, _o, next) => {
+          authRoutes(scoped, { auth: deps.auth!.service, db: deps.auth!.db, now: deps.auth!.now });
+          next();
+        });
+      }
       done();
     },
     { prefix: '/api/v1' },

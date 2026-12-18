@@ -62,6 +62,12 @@ export const id: Catalog = {
     MFA_SELF_RESET_FORBIDDEN: 'Anda tidak dapat mereset autentikasi multifaktor Anda sendiri.',
     RESERVATION_RELEASED: 'Reservasi stok telah dilepas.',
     IMPORT_VALIDATION_FAILED: 'Berkas impor berisi kesalahan. Tidak ada data yang diimpor.',
+    AUTH_INVALID_CREDENTIALS: 'Email atau kata sandi salah.',
+    MFA_CODE_INVALID: 'Kode verifikasi salah atau sudah kedaluwarsa.',
+    MFA_ENROLLMENT_REQUIRED: 'Atur verifikasi dua langkah sebelum melanjutkan.',
+    MFA_ALREADY_ENROLLED: 'Verifikasi dua langkah sudah diatur.',
+    CSRF_REJECTED: 'Permintaan diblokir karena tidak berasal dari aplikasi ini.',
+    TENANT_SELECTION_REQUIRED: 'Pilih organisasi untuk melanjutkan.',
   },
   validation: {
     required: 'Isian ini wajib diisi.',
@@ -73,5 +79,10 @@ export const id: Catalog = {
     unrecognized_keys: 'Permintaan berisi isian yang tidak diizinkan.',
     not_multiple_of: 'Nilai memiliki terlalu banyak angka desimal.',
     invalid: 'Nilai tidak valid.',
+    password_too_short: 'Gunakan minimal 15 karakter.',
+    password_too_long: 'Gunakan maksimal 128 karakter.',
+    password_compromised: 'Kata sandi ini terlalu umum atau mudah ditebak. Pilih yang lain.',
+    password_contains_email: 'Kata sandi tidak boleh memuat nama email Anda.',
+    password_unchanged: 'Kata sandi baru harus berbeda dari kata sandi saat ini.',
   },
 };

@@ -12,6 +12,9 @@ import { parseInput } from '../src/kernel/validation.js';
  * production route table is asserted separately (routes.test.ts).
  */
 
+/** A same-origin browser request: passes the CSRF check (src/iam/http-security.ts). */
+const SAME_ORIGIN = { origin: 'http://app.test', 'x-stockwise-request': '1' } as const;
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 function app(logStream?: Writable) {
@@ -19,6 +22,7 @@ function app(logStream?: Writable) {
     config: { logLevel: 'info', version: 'test' },
     logger: logStream ? { stream: logStream } : false,
     probe: { check: () => Promise.resolve({ status: 'up', latencyMs: 0 }) },
+    allowedOrigins: ['http://app.test'],
   });
   const Body = z.object({ name: z.string().min(2), quantity: z.number().positive() }).strict();
   instance.post('/api/v1/__test/validate', (req) => {
@@ -82,7 +86,7 @@ describe('API runtime', () => {
     const res = await a.inject({
       method: 'POST',
       url: '/api/v1/__test/validate',
-      headers: { 'accept-language': 'id' },
+      headers: { ...SAME_ORIGIN, 'accept-language': 'id' },
       payload: { name: 'x', quantity: -1, password: secretish },
     });
     await a.close();
@@ -105,6 +109,7 @@ describe('API runtime', () => {
     const res = await a.inject({
       method: 'POST',
       url: '/api/v1/__test/validate',
+      headers: SAME_ORIGIN,
       payload: { name: 'ab' },
     });
     await a.close();
@@ -156,7 +161,7 @@ describe('API runtime', () => {
     const res = await a.inject({
       method: 'POST',
       url: '/api/v1/__test/validate',
-      headers: { 'content-type': 'application/json' },
+      headers: { ...SAME_ORIGIN, 'content-type': 'application/json' },
       payload: '{"name": ',
     });
     await a.close();

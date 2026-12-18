@@ -58,6 +58,12 @@ export const en = {
     MFA_SELF_RESET_FORBIDDEN: 'You cannot reset your own multi-factor authentication.',
     RESERVATION_RELEASED: 'The stock reservation has been released.',
     IMPORT_VALIDATION_FAILED: 'The import file contains errors. Nothing was imported.',
+    AUTH_INVALID_CREDENTIALS: 'The email or password is incorrect.',
+    MFA_CODE_INVALID: 'The verification code is incorrect or has expired.',
+    MFA_ENROLLMENT_REQUIRED: 'Set up two-step verification before continuing.',
+    MFA_ALREADY_ENROLLED: 'Two-step verification is already set up.',
+    CSRF_REJECTED: 'The request was blocked because it did not come from this application.',
+    TENANT_SELECTION_REQUIRED: 'Choose an organization to continue.',
   },
   validation: {
     required: 'This field is required.',
@@ -69,5 +75,10 @@ export const en = {
     unrecognized_keys: 'The request contains fields that are not allowed.',
     not_multiple_of: 'The value has too many decimal places.',
     invalid: 'The value is invalid.',
+    password_too_short: 'Use at least 15 characters.',
+    password_too_long: 'Use at most 128 characters.',
+    password_compromised: 'This password is too common or predictable. Choose another one.',
+    password_contains_email: 'The password must not contain your email name.',
+    password_unchanged: 'The new password must be different from the current one.',
   },
 } as const;

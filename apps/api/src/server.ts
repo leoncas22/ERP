@@ -1,12 +1,17 @@
+import { Kysely, PostgresDialect } from 'kysely';
 import { buildApp } from './app.js';
-import { ConfigError, loadConfig } from './config.js';
-import { createDatabaseProbe, createDb } from './db.js';
+import { ConfigError, loadAuthConfig, loadConfig } from './config.js';
+import { createDatabaseProbe, createPgPool, type Database } from './db.js';
+import { createPostgresLimiter } from './iam/rate-limit.js';
+import { AuthService } from './iam/service.js';
 import { UnsafeRuntimeRoleError, waitForSafeRuntimeRole } from './db/runtime-role.js';
 
 async function main(): Promise<void> {
   let config;
+  let authConfig;
   try {
     config = loadConfig();
+    authConfig = loadAuthConfig();
   } catch (error) {
     if (error instanceof ConfigError) {
       process.stderr.write(`${error.message}\n`);
@@ -17,10 +22,22 @@ async function main(): Promise<void> {
 
   // The pool's idle-client errors are logged, never fatal: the API keeps serving and
   // /ready reports the database as down until it comes back.
-  const db = createDb(config.databaseUrl, {
+  const pool = createPgPool(config.databaseUrl, {
     onIdleClientError: (err) => app.log.warn({ err }, 'database: idle connection error'),
   });
-  const app = buildApp({ config, probe: createDatabaseProbe(db, config.dbReadyTimeoutMs) });
+  const db = new Kysely<Database>({ dialect: new PostgresDialect({ pool }) });
+  const auth = new AuthService({
+    db,
+    limiter: createPostgresLimiter(pool),
+    keyring: authConfig.mfaKeyring,
+  });
+  const app = buildApp({
+    config,
+    probe: createDatabaseProbe(db, config.dbReadyTimeoutMs),
+    allowedOrigins: authConfig.appOrigins,
+    trustedProxies: authConfig.trustedProxies,
+    auth: { service: auth, db },
+  });
 
   let shuttingDown = false;
   const shutdown = async (signal: string) => {

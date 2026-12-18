@@ -16,6 +16,12 @@ export const VALIDATION_CODES = [
   'unrecognized_keys',
   'not_multiple_of',
   'invalid',
+  // Password policy (NFR-SEC-04; src/iam/password.ts)
+  'password_too_short',
+  'password_too_long',
+  'password_compromised',
+  'password_contains_email',
+  'password_unchanged',
 ] as const;
 export type ValidationCode = (typeof VALIDATION_CODES)[number];
 
