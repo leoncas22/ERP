@@ -27,6 +27,26 @@ export type AppConfig = Readonly<{
   version: string;
 }>;
 
+const WorkerEnvSchema = z.object({
+  NODE_ENV: EnvSchema.shape.NODE_ENV,
+  LOG_LEVEL: EnvSchema.shape.LOG_LEVEL,
+  DATABASE_URL: EnvSchema.shape.DATABASE_URL,
+  APP_VERSION: EnvSchema.shape.APP_VERSION,
+  WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(20).default(4),
+  WORKER_POLL_INTERVAL_MS: z.coerce.number().int().min(100).max(60000).default(2000),
+  WORKER_HEARTBEAT_FILE: z.string().min(1).optional(),
+});
+
+export type WorkerConfig = Readonly<{
+  nodeEnv: 'development' | 'test' | 'production';
+  logLevel: string;
+  databaseUrl: string;
+  version: string;
+  concurrency: number;
+  pollIntervalMs: number;
+  heartbeatFile: string | undefined;
+}>;
+
 export class ConfigError extends Error {
   constructor(readonly issues: string[]) {
     super(`Invalid environment configuration:\n- ${issues.join('\n- ')}`);
@@ -34,14 +54,30 @@ export class ConfigError extends Error {
   }
 }
 
+function issues(error: z.ZodError): string[] {
+  // Report variable names and rules only; never echo values (they may be secrets).
+  return error.issues.map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`);
+}
+
+/** Background worker configuration (src/worker.ts). */
+export function loadWorkerConfig(env: NodeJS.ProcessEnv = process.env): WorkerConfig {
+  const parsed = WorkerEnvSchema.safeParse(env);
+  if (!parsed.success) throw new ConfigError(issues(parsed.error));
+  const e = parsed.data;
+  return Object.freeze({
+    nodeEnv: e.NODE_ENV,
+    logLevel: e.LOG_LEVEL,
+    databaseUrl: e.DATABASE_URL,
+    version: e.APP_VERSION,
+    concurrency: e.WORKER_CONCURRENCY,
+    pollIntervalMs: e.WORKER_POLL_INTERVAL_MS,
+    heartbeatFile: e.WORKER_HEARTBEAT_FILE,
+  });
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const parsed = EnvSchema.safeParse(env);
-  if (!parsed.success) {
-    // Report variable names and rules only; never echo values (they may be secrets).
-    throw new ConfigError(
-      parsed.error.issues.map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`),
-    );
-  }
+  if (!parsed.success) throw new ConfigError(issues(parsed.error));
   const e = parsed.data;
   return Object.freeze({
     nodeEnv: e.NODE_ENV,

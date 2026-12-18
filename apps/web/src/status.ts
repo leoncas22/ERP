@@ -36,14 +36,19 @@ export function toDatabaseStatus(httpStatus: number, body: unknown): DatabaseSta
     : { state: 'up' };
 }
 
-/** Formats seconds as a compact duration, e.g. 3725 -> "1h 2m". */
-export function formatUptime(totalSeconds: number): string {
+export type DurationUnit = 'd' | 'h' | 'm' | 's';
+
+/** Formats seconds as a compact duration, e.g. 3725 -> "1h 2m" (units are localizable). */
+export function formatUptime(
+  totalSeconds: number,
+  unit: (u: DurationUnit, value: number) => string = (u, v) => `${v}${u}`,
+): string {
   const s = Math.max(0, Math.floor(totalSeconds));
   const d = Math.floor(s / 86400);
   const h = Math.floor((s % 86400) / 3600);
   const m = Math.floor((s % 3600) / 60);
-  if (d > 0) return `${d}d ${h}h`;
-  if (h > 0) return `${h}h ${m}m`;
-  if (m > 0) return `${m}m ${s % 60}s`;
-  return `${s}s`;
+  if (d > 0) return `${unit('d', d)} ${unit('h', h)}`;
+  if (h > 0) return `${unit('h', h)} ${unit('m', m)}`;
+  if (m > 0) return `${unit('m', m)} ${unit('s', s % 60)}`;
+  return unit('s', s);
 }

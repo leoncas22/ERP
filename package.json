@@ -6,7 +6,7 @@
   "license": "UNLICENSED",
   "type": "module",
   "engines": {
-    "node": ">=22.12.0"
+    "node": ">=22.18.0"
   },
   "workspaces": [
     "apps/api",
@@ -14,6 +14,7 @@
   ],
   "scripts": {
     "dev:api": "npm run dev -w @stockwise/api",
+    "dev:worker": "npm run dev:worker -w @stockwise/api",
     "dev:web": "npm run dev -w @stockwise/web",
     "db:setup": "npm run db:setup -w @stockwise/api",
     "db:migrate": "npm run db:migrate -w @stockwise/api",
