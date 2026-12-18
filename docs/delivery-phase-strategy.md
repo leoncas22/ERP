@@ -3,12 +3,12 @@
 | Field | Value |
 |---|---|
 | Document | Delivery Phase Strategy (planning and implementation governance) |
-| Version | 1.4. The baseline (v1.1) was APPROVED by the Product Owner on 2026-12-17, with the decisions in §8.1 and §8.2. v1.4 applies the PO-approved P0.2/P0.3 swap (2026-12-18) and the approved data-protection policy for the core audit writer (§2.4). The PRD version is unchanged: resequencing is not a scope change (DC-08) |
+| Version | 1.5. The baseline (v1.1) was APPROVED by the Product Owner on 2026-12-17, with the decisions in §8.1 and §8.2. v1.4 applies the PO-approved P0.2/P0.3 swap (2026-12-18) and the approved data-protection policy for the core audit writer (§2.4). The PRD version is unchanged: resequencing is not a scope change (DC-08). v1.5 records P0.3 COMPLETE and the PO decisions from the P0.3 review (§8.3) |
 | Date | 2026-12-18 |
 | Source | Product Owner direction of 2026-12-16 ("strict Phase-by-Phase Development Strategy"). Refines [PRD §17 Release Phasing](02-prd.md#17-release-phasing-retained-detailed-in-deliverable-12) |
 | Baseline | [PRD v1.2](02-prd.md) · [08 System Architecture (proposed)](08-system-architecture.md) · [Traceability matrix](traceability-matrix.md) |
 | Detailed phase map | **Reserved for Deliverable 12** (Implementation Roadmap). This document fixes the phase structure, gates and protocol; 12 fixes the per-subphase requirement allocation, acceptance criteria and estimates |
-| Status of work | **P0.1 COMPLETE** and **P0.2 COMPLETE** (PO approvals of 2026-12-18; [P0.1 report](phase-reports/P0.1-report.md), [P0.2 report](phase-reports/P0.2-report.md)). **P0.3 Application Runtime & Core Audit Foundation is authorized and in progress** ([P0.3 report](phase-reports/P0.3-report.md)). P0.4 and P0.5 need explicit PO approval |
+| Status of work | **P0.1 COMPLETE** and **P0.2 COMPLETE** (PO approvals of 2026-12-18; [P0.1 report](phase-reports/P0.1-report.md), [P0.2 report](phase-reports/P0.2-report.md)). **P0.3 COMPLETE** (PO approval of 2026-12-18; [P0.3 report](phase-reports/P0.3-report.md)). **P0.4 Authentication, Sessions & MFA is authorized and in progress** ([P0.4 report](phase-reports/P0.4-report.md)). P0.5 needs explicit PO approval |
 
 ---
 
@@ -108,8 +108,8 @@ The subphases below are the PO's breakdown. **Exit evidence** combines the PO's 
 |---|---|---|
 | P0.1 | Repository, tooling & application shell (development environment and CI) | COMPLETE (2026-12-18) |
 | P0.2 | Database & multi-tenant isolation (roles, migrations, tenant context, RLS) | COMPLETE (2026-12-18) |
-| P0.3 | Application runtime & core audit foundation (API runtime, EN/ID localization, company-timezone clock, job runtime, core audit writer) | Authorized 2026-12-18 |
-| P0.4 | Authentication, sessions & MFA | Not started |
+| P0.3 | Application runtime & core audit foundation (API runtime, EN/ID localization, company-timezone clock, job runtime, core audit writer) | COMPLETE (2026-12-18) |
+| P0.4 | Authentication, sessions & MFA | Authorized 2026-12-18 |
 | P0.5 | RBAC, organization management & audit UI | Not started |
 
 **Note N-1 (2026-12-18). Resolved: the PO approved the swap on 2026-12-18; the table above shows the approved sequence.** Original note, kept for the record: The PO instruction of 2026-12-18 authorized "P0.2 — Database & Multi-Tenant Foundation". In the table above that content is **P0.3**, and P0.2 is the frontend and backend application foundations. The work was executed as instructed and is reported as P0.2. Proposed resolution: **swap the two rows**:
@@ -379,6 +379,18 @@ All 129 functional requirements in 03 have a provisional home above. No LATER re
 | AI-04 | Statements are exact live calculations. Dashboard aging metrics are timestamped and display their "as of" time |
 | AI-05 | Offline compromised-password list for MVP. Raw passwords are never sent to an external provider. List maintenance goes in 11 |
 
+### 8.3 PO decisions from the P0.3 review (2026-12-18)
+
+These decisions resolve the open items of the [P0.3 report](phase-reports/P0.3-report.md) §8 (L-1…L-4) and [09 §11](09-database-design.md) (DB-05…DB-07). They bind future phases.
+
+| ID | Decision | Applies to |
+|---|---|---|
+| PD-01 | **Monthly audit partitioning** of `audit.audit_events` is prepared and applied **before go-live** (09 DB-05) | A migration before the first production data |
+| PD-02 | **Seven-year retention is not an approved automatic purge rule.** Retention must be configurable and must respect **legal holds**; no audit record is purged automatically until a retention rule is approved (09 DB-05, FR-AUD-05) | The retention / maintenance work in P0.5 and later |
+| PD-03 | A **platform-level audit trail is required before** tenant provisioning or any platform-administration feature is implemented (09 DB-06) | Must exist before those features ship |
+| PD-04 | **Trusted proxy IP** (proposal of 09 DB-07 approved): only explicitly configured proxies are trusted; the edge proxy overwrites or strips client-supplied forwarding headers; the API never records a spoofed client address as trusted audit metadata | Implemented in P0.4 |
+| PD-05 | The **shared Graphile Worker queue is approved for the MVP** (P0.3 L-4), on three conditions: minimal identifier-only payloads, tenant revalidation at execution, tenant-scoped execution | Every job type from now on |
+
 ---
 
 ## 9. What Deliverable 12 will add
@@ -398,6 +410,7 @@ All 129 functional requirements in 03 have a provisional home above. No LATER re
 
 | Version | Date | Summary |
 |---|---|---|
+| 1.5 | 2026-12-18 | PO approvals: P0.3 COMPLETE; P0.3 review decisions PD-01…PD-05 (§8.3). P0.4 authorized. Phase order and earlier decisions unchanged; PRD unchanged |
 | 1.4 | 2026-12-18 | PO approvals: P0.2 COMPLETE; P0.2/P0.3 swap (note N-1 resolved); data-protection policy for the core audit writer (§2.4). P0.3 authorized. PRD unchanged |
 | 1.3 | 2026-12-18 | Status: P0.2 (database and multi-tenant foundation) implemented and reported. Note N-1 records the P0.2/P0.3 numbering deviation, the deferred audit writer core and the gate status, for PO confirmation. No baseline change |
 | 1.2 | 2026-12-18 | Status only: the PO approved P0.1 as COMPLETE (10/10 ACs) and supplied the GitHub remote; `origin` configured and `main` published fast-forward (DC-10). No baseline change; P0.2 still gated |

@@ -41,3 +41,11 @@ Failed jobs are retained after max attempts and raise alerts.
 
 ## Related requirements
 NFR-PERF-03, NFR-PERF-07, NFR-REL-02, NFR-REL-03, NFR-MNT-02, BR-REL-02, SY-01…05, FR-RPT-03, FR-MDM-08, FR-SAL-05, FR-SAL-07, FR-TEN-07, FR-NOTIF-01…07, FR-AUD-09; workflows W-ALLOC, W12; UX-FDB-07.
+
+## Addendum (2026-12-18): shared queue approved for the MVP (PD-05)
+After the P0.3 review the PO approved the shared Graphile Worker queue tables, which carry no tenant RLS, for the MVP. The conditions are binding for every job type:
+1. **Minimal payloads:** identifiers only, schema-validated, with no business data or secrets.
+2. **Tenant revalidation:** the stored tenant is checked again when the job runs.
+3. **Tenant-scoped execution:** the handler runs inside `withTenantTransaction`.
+
+See [strategy §8.3](../delivery-phase-strategy.md) and [09 §5.5](../09-database-design.md).
