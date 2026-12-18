@@ -1,6 +1,9 @@
+import type { FastifyBaseLogger } from 'fastify';
+import type { Kysely } from 'kysely';
 import { buildApp } from './app.js';
 import { ConfigError, loadConfig } from './config.js';
 import { createDatabaseProbe, createDb } from './db.js';
+import { assertRuntimeRoleIsSafe, UnsafeRuntimeRoleError } from './db/runtime-role.js';
 
 async function main(): Promise<void> {
   let config;
@@ -38,7 +41,33 @@ async function main(): Promise<void> {
   process.on('SIGTERM', () => void shutdown('SIGTERM'));
   process.on('SIGINT', () => void shutdown('SIGINT'));
 
+  // ADR-002 mandatory control: refuse to serve with a role that could bypass RLS.
+  // A role problem is fatal immediately; an unreachable database is retried for a while.
+  await checkRuntimeRole(db, app.log);
+
   await app.listen({ host: config.host, port: config.port });
+}
+
+async function checkRuntimeRole<DB>(db: Kysely<DB>, log: FastifyBaseLogger): Promise<void> {
+  const attempts = 30;
+  for (let i = 1; ; i++) {
+    try {
+      const report = await assertRuntimeRoleIsSafe(db);
+      log.info({ role: report.role }, 'database: runtime role check passed');
+      return;
+    } catch (error) {
+      if (error instanceof UnsafeRuntimeRoleError) {
+        log.fatal(
+          { violations: error.violations },
+          'database: unsafe runtime role, refusing to start',
+        );
+        process.exit(1);
+      }
+      if (i >= attempts) throw error;
+      log.warn({ err: error, attempt: i }, 'database: runtime role check failed, retrying');
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+  }
 }
 
 main().catch((error: unknown) => {

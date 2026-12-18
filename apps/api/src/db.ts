@@ -1,11 +1,8 @@
 import { Kysely, PostgresDialect, sql } from 'kysely';
 import pg from 'pg';
+import type { Database } from './db/schema.js';
 
-/**
- * P0.1 has no business schema. The database type is intentionally empty;
- * tables, roles and RLS arrive with Deliverable 09 in later subphases.
- */
-export type Database = Record<string, never>;
+export type { Database } from './db/schema.js';
 
 export interface CreateDbOptions {
   /**
@@ -16,18 +13,23 @@ export interface CreateDbOptions {
    */
   onIdleClientError?: (error: Error) => void;
   applicationName?: string;
+  /** Pool size; defaults to 10. Tests use 1 to prove context does not leak between uses. */
+  maxConnections?: number;
 }
 
-export function createDb(databaseUrl: string, opts: CreateDbOptions = {}): Kysely<Database> {
+export function createDb<DB = Database>(
+  databaseUrl: string,
+  opts: CreateDbOptions = {},
+): Kysely<DB> {
   const pool = new pg.Pool({
     connectionString: databaseUrl,
-    max: 10,
+    max: opts.maxConnections ?? 10,
     connectionTimeoutMillis: 5000,
     idleTimeoutMillis: 30000,
     application_name: opts.applicationName ?? 'stockwise-api',
   });
   pool.on('error', (error) => opts.onIdleClientError?.(error));
-  return new Kysely<Database>({ dialect: new PostgresDialect({ pool }) });
+  return new Kysely<DB>({ dialect: new PostgresDialect({ pool }) });
 }
 
 export type DatabaseProbeResult =
