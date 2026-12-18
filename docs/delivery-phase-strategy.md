@@ -3,12 +3,12 @@
 | Field | Value |
 |---|---|
 | Document | Delivery Phase Strategy (planning and implementation governance) |
-| Version | 1.3. The baseline (v1.1) was APPROVED by the Product Owner on 2026-12-17, with the decisions in §8.1 and §8.2. v1.2 and v1.3 are status updates. v1.3 also records a subphase-numbering deviation that needs PO confirmation (§3, note N-1) |
+| Version | 1.4. The baseline (v1.1) was APPROVED by the Product Owner on 2026-12-17, with the decisions in §8.1 and §8.2. v1.4 applies the PO-approved P0.2/P0.3 swap (2026-12-18) and the approved data-protection policy for the core audit writer (§2.4). The PRD version is unchanged: resequencing is not a scope change (DC-08) |
 | Date | 2026-12-18 |
 | Source | Product Owner direction of 2026-12-16 ("strict Phase-by-Phase Development Strategy"). Refines [PRD §17 Release Phasing](02-prd.md#17-release-phasing-retained-detailed-in-deliverable-12) |
 | Baseline | [PRD v1.2](02-prd.md) · [08 System Architecture (proposed)](08-system-architecture.md) · [Traceability matrix](traceability-matrix.md) |
 | Detailed phase map | **Reserved for Deliverable 12** (Implementation Roadmap). This document fixes the phase structure, gates and protocol; 12 fixes the per-subphase requirement allocation, acceptance criteria and estimates |
-| Status of work | **P0.1 is COMPLETE** (PO approval 2026-12-18, [report](phase-reports/P0.1-report.md)). **P0.2 "Database & Multi-Tenant Foundation" is implemented and reported, awaiting PO review** ([P0.2 report](phase-reports/P0.2-report.md)). Its content is the database part of the P0.3 row below (note N-1). `origin` is `https://github.com/leoncas22/ERP.git`. No later subphase starts without explicit PO approval |
+| Status of work | **P0.1 COMPLETE** and **P0.2 COMPLETE** (PO approvals of 2026-12-18; [P0.1 report](phase-reports/P0.1-report.md), [P0.2 report](phase-reports/P0.2-report.md)). **P0.3 Application Runtime & Core Audit Foundation is authorized and in progress** ([P0.3 report](phase-reports/P0.3-report.md)). P0.4 and P0.5 need explicit PO approval |
 
 ---
 
@@ -80,6 +80,22 @@ These values are needed to build and test P0.1–P0.5. All other Deliverable 11 
 
 **Approved (DC-12).** The final values are documented before the affected functionality is implemented.
 
+**Data protection for the core audit writer: APPROVED by the PO on 2026-12-18.**
+- Classification levels: INTERNAL, CONFIDENTIAL, RESTRICTED, SECRET.
+- Mandatory rules:
+  1. Explicit field allow-lists.
+  2. Never store complete request bodies or unrestricted database snapshots.
+  3. SECRET is never recorded.
+  4. RESTRICTED is masked or omitted.
+  5. CONFIDENTIAL only as approved metadata and fields.
+  6. INTERNAL only when allow-listed.
+  7. Redaction happens before persistence.
+  8. Credentials, passwords, session tokens, cookies, MFA secrets, recovery codes, API keys, private keys, invitation and password-reset tokens are never stored.
+  9. Every record has actor, action, target, timestamp, tenant/company context and correlation ID.
+  10. Append-only through application operations.
+
+The catalog and allow-lists are in [09 §10](09-database-design.md).
+
 ---
 
 ## 3. Implementation phases (P0–P4)
@@ -88,15 +104,15 @@ The subphases below are the PO's breakdown. **Exit evidence** combines the PO's 
 
 ### P0 — Foundation
 
-| Subphase | Scope |
-|---|---|
-| P0.1 | Repository, tooling, development environment and CI |
-| P0.2 | Frontend and backend application foundations |
-| P0.3 | Database connection, tenant context and tenant isolation |
-| P0.4 | Authentication, sessions and MFA |
-| P0.5 | RBAC, organization structure and audit logs |
+| Subphase | Scope | Status |
+|---|---|---|
+| P0.1 | Repository, tooling & application shell (development environment and CI) | COMPLETE (2026-12-18) |
+| P0.2 | Database & multi-tenant isolation (roles, migrations, tenant context, RLS) | COMPLETE (2026-12-18) |
+| P0.3 | Application runtime & core audit foundation (API runtime, EN/ID localization, company-timezone clock, job runtime, core audit writer) | Authorized 2026-12-18 |
+| P0.4 | Authentication, sessions & MFA | Not started |
+| P0.5 | RBAC, organization management & audit UI | Not started |
 
-**Note N-1 (2026-12-18, needs PO confirmation).** The PO instruction of 2026-12-18 authorized "P0.2 — Database & Multi-Tenant Foundation". In the table above that content is **P0.3**, and P0.2 is the frontend and backend application foundations. The work was executed as instructed and is reported as P0.2. Proposed resolution: **swap the two rows**:
+**Note N-1 (2026-12-18). Resolved: the PO approved the swap on 2026-12-18; the table above shows the approved sequence.** Original note, kept for the record: The PO instruction of 2026-12-18 authorized "P0.2 — Database & Multi-Tenant Foundation". In the table above that content is **P0.3**, and P0.2 is the frontend and backend application foundations. The work was executed as instructed and is reported as P0.2. Proposed resolution: **swap the two rows**:
 - P0.2 = database connection, tenant context and tenant isolation (done; [09 v0.1](09-database-design.md)).
 - P0.3 = frontend and backend application foundations: EN/ID i18n framework, company-timezone clock, API skeleton (error codes, validation), **job runtime (DC-02)**.
 
@@ -283,8 +299,8 @@ This placement was used to check that the PO breakdown has no gaps or ordering p
 | Subphase | Provisional content (FR IDs from 03) |
 |---|---|
 | P0.1 | Monorepo, Compose for local dependencies, CI (format, lint, typecheck, test, build), boundary lint and colour-token lint, secret scanning (NFR-MNT-04/06, NFR-SEC-08) |
-| P0.2 | SPA shell, design tokens, typography, EN/ID i18n framework, company-timezone clock; API skeleton (error codes, validation, logging with redaction, health); job runtime † (FR-L10N-01, FR-L10N-03, FR-L10N-05, NFR-MNT-01/02) |
-| P0.3 | Database roles, migrations, RLS, tenant-scoped transactions, tenant registry and provisioning, idempotency store, **audit writer core** † (FR-ORG-01, FR-AUD-01/02/06/08, NFR-SEC-01) |
+| P0.2 | Database roles, migrations, RLS, tenant-scoped transactions, tenant registry, idempotency store (FR-ORG-01 data layer, NFR-SEC-01). **Delivered** |
+| P0.3 | API runtime (error codes, validation, correlation IDs, logging with redaction); EN/ID i18n framework; company-timezone clock; job runtime †; **audit writer core** † with the classification catalog (FR-L10N-01, FR-L10N-03, FR-L10N-05, FR-AUD-01/02/06/07/08, NFR-MNT-01/02). SPA shell, tokens and typography were delivered in P0.1 |
 | P0.4 | Invitations, sign-in, sessions, password reset, MFA enrollment and recovery, Path T and Path P resets, tenant switcher, security email † (FR-IAM-01/02/05/06/07/09/10, FR-MFA-01…10, FR-NOTIF-01, FR-NOTIF-06) |
 | P0.5 | Roles and scopes including AZ-10, org structure (companies, branches, BUs, **warehouse records** †, Tax Business Locations, settings, numbering), tenant suspension †, support access †, **ownership transfer** (approved, DC-13/AI-01), audit views, retention and secret scan (FR-ORG-02…05, FR-ORG-07, FR-TEN-07, FR-IAM-03/04/08, FR-AUD-03/04/05/07/09, FR-NOTIF-07, FR-L10N-02, FR-L10N-04, FR-L10N-06…09) |
 | P1.1 | Items, categories, UoM and conversions, barcodes, item attribute lock, reason codes, company enablement (FR-MDM-01/02/03/07/09/10) |
@@ -338,7 +354,7 @@ All 129 functional requirements in 03 have a provisional home above. No LATER re
 | ID | Decision |
 |---|---|
 | DC-01 | The core audit writer is built in **P0.3**. The audit UI and audit management screens come in **P0.5** |
-| DC-02 | The background-job foundation is built in **P0.2**. Security emails ship with their P0.4/P0.5 features, and each later phase introduces its own notifications |
+| DC-02 | The background-job foundation is built in **P0.2** (renumbered **P0.3** by the 2026-12-18 swap). Security emails ship with their P0.4/P0.5 features, and each later phase introduces its own notifications |
 | DC-03 | A reusable **approval engine** is built in **P1.6**, before the stock adjustment and stock opname approval flows. **P2.2** extends it to PR/PO |
 | DC-04 | Company-level **period locking** is available in **P1.4**, before the first stock postings |
 | DC-05 | Warehouse records are established in **P0.5**. Bins and opening stock come in **P1.3** |
@@ -382,6 +398,7 @@ All 129 functional requirements in 03 have a provisional home above. No LATER re
 
 | Version | Date | Summary |
 |---|---|---|
+| 1.4 | 2026-12-18 | PO approvals: P0.2 COMPLETE; P0.2/P0.3 swap (note N-1 resolved); data-protection policy for the core audit writer (§2.4). P0.3 authorized. PRD unchanged |
 | 1.3 | 2026-12-18 | Status: P0.2 (database and multi-tenant foundation) implemented and reported. Note N-1 records the P0.2/P0.3 numbering deviation, the deferred audit writer core and the gate status, for PO confirmation. No baseline change |
 | 1.2 | 2026-12-18 | Status only: the PO approved P0.1 as COMPLETE (10/10 ACs) and supplied the GitHub remote; `origin` configured and `main` published fast-forward (DC-10). No baseline change; P0.2 still gated |
 | 1.1 | 2026-12-17 | PO approval with decisions: §8.1 (DC-01…DC-15) and §8.2 (AI-01…AI-05). Entry gate split: P0.1 authorized now; P0.2+ gated (§2.3). §2.4 extended with cookie, CSRF, CORS, session-invalidation and auth-audit items. Ownership transfer placed in P0.5 |
