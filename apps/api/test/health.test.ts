@@ -88,7 +88,11 @@ describe('error handler', () => {
     const res = await app.inject({ method: 'GET', url: '/boom' });
     expect(res.statusCode).toBe(500);
     expect(res.json()).toEqual({
-      error: { code: 'INTERNAL_ERROR', message: 'Internal server error' },
+      error: {
+        code: 'INTERNAL_ERROR',
+        message: 'Something went wrong on our side. Please try again later.',
+        correlationId: res.headers['x-correlation-id'],
+      },
     });
     expect(res.body).not.toContain('internal-detail');
   });
@@ -103,6 +107,12 @@ describe('unknown routes', () => {
     });
     const res = await app.inject({ method: 'GET', url: '/api/v1/does-not-exist' });
     expect(res.statusCode).toBe(404);
-    expect(res.json()).toEqual({ error: { code: 'NOT_FOUND', message: 'Resource not found' } });
+    expect(res.json()).toEqual({
+      error: {
+        code: 'NOT_FOUND',
+        message: 'The requested resource was not found.',
+        correlationId: res.headers['x-correlation-id'],
+      },
+    });
   });
 });

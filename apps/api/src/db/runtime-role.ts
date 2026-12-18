@@ -76,12 +76,46 @@ export function runtimeRoleViolations(r: RuntimeRoleReport): string[] {
   if (r.privilegedMemberships.length > 0) {
     v.push(`role is a member of privileged role(s): ${r.privilegedMemberships.join(', ')}`);
   }
+  // The migration owner and the platform role have their own narrow purposes; neither is
+  // ever the application's ordinary database role (PO instruction 2026-12-18).
+  if (NON_RUNTIME_ROLES.has(r.role)) v.push(`role ${r.role} must not be used as the runtime role`);
   return v;
 }
+
+const NON_RUNTIME_ROLES = new Set(['app_owner', 'app_platform']);
 
 export async function assertRuntimeRoleIsSafe<DB>(db: Kysely<DB>): Promise<RuntimeRoleReport> {
   const report = await inspectRuntimeRole(db);
   const violations = runtimeRoleViolations(report);
   if (violations.length > 0) throw new UnsafeRuntimeRoleError(violations);
   return report;
+}
+
+/** Minimal logger surface (pino and Fastify loggers both satisfy it). */
+interface StartupLogger {
+  info(obj: object, msg: string): void;
+  warn(obj: object, msg: string): void;
+}
+
+/**
+ * Startup gate shared by the API and the worker (ADR-002 mandatory control): an unsafe role is
+ * fatal immediately; an unreachable database is retried (default 30 × 2 s).
+ */
+export async function waitForSafeRuntimeRole<DB>(
+  db: Kysely<DB>,
+  log: StartupLogger,
+  opts: { attempts?: number; delayMs?: number } = {},
+): Promise<RuntimeRoleReport> {
+  const attempts = opts.attempts ?? 30;
+  for (let i = 1; ; i++) {
+    try {
+      const report = await assertRuntimeRoleIsSafe(db);
+      log.info({ role: report.role }, 'database: runtime role check passed');
+      return report;
+    } catch (error) {
+      if (error instanceof UnsafeRuntimeRoleError || i >= attempts) throw error;
+      log.warn({ err: error, attempt: i }, 'database: runtime role check failed, retrying');
+      await new Promise((r) => setTimeout(r, opts.delayMs ?? 2000));
+    }
+  }
 }

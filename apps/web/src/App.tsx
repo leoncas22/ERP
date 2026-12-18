@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useId, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { getJson } from './api';
+import { DEFAULT_COMPANY_CONTEXT, formatNumber, formatTime } from './i18n/format';
+import { isLanguage, type Language, LANGUAGES, rememberLanguage } from './i18n';
 import {
   type ApiStatus,
   type CheckState,
@@ -10,13 +13,14 @@ import {
 } from './status';
 
 const APP_VERSION = '0.1.0';
+const COMPANY = DEFAULT_COMPANY_CONTEXT;
 
-/** Navigation for the P0.1 shell. Business modules are listed but disabled until their phase. */
+/** Navigation for the foundation shell. Business modules are listed but disabled until their phase. */
 const NAV_LATER = [
-  { label: 'Inventory', phase: 'P1' },
-  { label: 'Purchasing', phase: 'P2' },
-  { label: 'Sales', phase: 'P3' },
-  { label: 'Reports', phase: 'P4' },
+  { key: 'nav.inventory', phase: 'P1' },
+  { key: 'nav.purchasing', phase: 'P2' },
+  { key: 'nav.sales', phase: 'P3' },
+  { key: 'nav.reports', phase: 'P4' },
 ] as const;
 
 interface Snapshot {
@@ -37,6 +41,7 @@ async function loadSnapshot(): Promise<Snapshot> {
 }
 
 export function App() {
+  const { t } = useTranslation();
   const [snapshot, setSnapshot] = useState<Snapshot>(CHECKING);
   const [menuOpen, setMenuOpen] = useState(false);
   const drawerId = useId();
@@ -66,6 +71,8 @@ export function App() {
   }, [menuOpen]);
 
   const checking = snapshot.api.state === 'checking' || snapshot.database.state === 'checking';
+  const duration = (u: 'd' | 'h' | 'm' | 's', value: number) =>
+    t(`duration.${u}`, { value: formatNumber(value, COMPANY) });
 
   return (
     <div className="min-h-dvh bg-white text-black md:flex">
@@ -73,21 +80,24 @@ export function App() {
         href="#main"
         className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:bg-white focus:px-3 focus:py-2 focus:text-black"
       >
-        Skip to content
+        {t('app.skipToContent')}
       </a>
 
       {/* Mobile top bar */}
-      <header className="sticky top-0 z-30 flex h-14 items-center justify-between bg-black px-4 text-white md:hidden">
+      <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-2 bg-black px-4 text-white md:hidden">
         <Brand />
-        <button
-          type="button"
-          className="rounded border border-white/40 px-3 py-1.5 text-sm font-medium hover:bg-white/10"
-          aria-expanded={menuOpen}
-          aria-controls={drawerId}
-          onClick={() => setMenuOpen((o) => !o)}
-        >
-          {menuOpen ? 'Close' : 'Menu'}
-        </button>
+        <div className="flex items-center gap-2">
+          <LanguageSwitch tone="dark" />
+          <button
+            type="button"
+            className="rounded border border-white/40 px-3 py-1.5 text-sm font-medium hover:bg-white/10"
+            aria-expanded={menuOpen}
+            aria-controls={drawerId}
+            onClick={() => setMenuOpen((o) => !o)}
+          >
+            {menuOpen ? t('app.close') : t('app.menu')}
+          </button>
+        </div>
       </header>
 
       {menuOpen && (
@@ -104,13 +114,13 @@ export function App() {
         className={`fixed top-14 bottom-0 left-0 z-40 w-64 flex-col bg-black text-white md:sticky md:top-0 md:flex md:h-dvh ${
           menuOpen ? 'flex' : 'hidden'
         }`}
-        aria-label="Primary"
+        aria-label={t('app.primaryNavigation')}
       >
         {/* On mobile the top bar already shows the brand */}
         <div className="hidden h-16 items-center px-5 md:flex">
           <Brand />
         </div>
-        <nav className="flex-1 overflow-y-auto px-3 py-2" aria-label="Main navigation">
+        <nav className="flex-1 overflow-y-auto px-3 py-2" aria-label={t('app.mainNavigation')}>
           <ul className="space-y-1">
             <li>
               <a
@@ -119,22 +129,22 @@ export function App() {
                 className="block rounded bg-white px-3 py-2 text-sm font-semibold text-black"
                 onClick={() => setMenuOpen(false)}
               >
-                System status
+                {t('nav.systemStatus')}
               </a>
             </li>
           </ul>
           <p className="mt-6 px-3 text-xs font-medium uppercase tracking-wider text-white/50">
-            Later phases
+            {t('app.laterPhases')}
           </p>
           <ul className="mt-2 space-y-1">
             {NAV_LATER.map((item) => (
-              <li key={item.label}>
+              <li key={item.key}>
                 <span
                   aria-disabled="true"
-                  className="flex cursor-not-allowed items-center justify-between rounded px-3 py-2 text-sm text-white/50"
+                  className="flex cursor-not-allowed items-center justify-between gap-2 rounded px-3 py-2 text-sm text-white/50"
                 >
-                  {item.label}
-                  <span className="rounded border border-white/20 px-1.5 text-[11px] leading-5">
+                  <span className="min-w-0 truncate">{t(item.key)}</span>
+                  <span className="shrink-0 rounded border border-white/20 px-1.5 text-[11px] leading-5">
                     {item.phase}
                   </span>
                 </span>
@@ -143,87 +153,99 @@ export function App() {
           </ul>
         </nav>
         <div className="border-t border-white/15 px-5 py-4 text-xs text-white/60">
-          v{APP_VERSION} · Foundation (P0.1)
+          {t('app.footer', { version: APP_VERSION })}
         </div>
       </aside>
 
-      <main id="main" className="flex-1 px-4 py-6 md:px-10 md:py-10" tabIndex={-1}>
-        <div className="mx-auto max-w-4xl">
-          <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">System status</h1>
-          <p className="mt-2 text-sm text-black/60">
-            Connectivity of the STOCKWISE web application, API and database.
-          </p>
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* Desktop top bar */}
+        <header className="hidden h-16 items-center justify-end border-b border-black/10 px-10 md:flex">
+          <LanguageSwitch tone="light" />
+        </header>
 
-          <div
-            role="note"
-            className="mt-6 rounded border border-black/15 bg-black/[0.03] px-4 py-3 text-sm text-black/80"
-          >
-            Foundation build. Sign-in, tenants and business modules are not available yet.
+        <main id="main" className="flex-1 px-4 py-6 md:px-10 md:py-10" tabIndex={-1}>
+          <div className="mx-auto max-w-4xl">
+            <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">
+              {t('status.title')}
+            </h1>
+            <p className="mt-2 text-sm text-black/60">{t('status.subtitle')}</p>
+
+            <div
+              role="note"
+              className="mt-6 rounded border border-black/15 bg-black/[0.03] px-4 py-3 text-sm text-black/80"
+            >
+              {t('status.notice')}
+            </div>
+
+            <section aria-labelledby="checks-heading" className="mt-8">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h2 id="checks-heading" className="text-lg font-semibold">
+                  {t('status.checksHeading')}
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => void refresh()}
+                  disabled={checking}
+                  className="rounded bg-black px-4 py-2 text-sm font-medium text-white hover:bg-black/80 disabled:cursor-wait disabled:bg-black/40"
+                >
+                  {checking ? t('status.checking') : t('status.refresh')}
+                </button>
+              </div>
+
+              <div className="mt-4 grid gap-4 sm:grid-cols-2" aria-live="polite">
+                <StatusCard
+                  testId="api-status"
+                  title={t('status.api')}
+                  state={snapshot.api.state}
+                  upLabel={t('status.operational')}
+                  details={
+                    snapshot.api.state === 'up'
+                      ? [
+                          [t('status.version'), snapshot.api.version ?? '—'],
+                          [
+                            t('status.uptime'),
+                            snapshot.api.uptimeSeconds === undefined
+                              ? '—'
+                              : formatUptime(snapshot.api.uptimeSeconds, duration),
+                          ],
+                        ]
+                      : []
+                  }
+                />
+                <StatusCard
+                  testId="db-status"
+                  title={t('status.database')}
+                  state={snapshot.database.state}
+                  upLabel={t('status.connected')}
+                  details={
+                    snapshot.database.state === 'up'
+                      ? [
+                          [
+                            t('status.responseTime'),
+                            snapshot.database.latencyMs === undefined
+                              ? '—'
+                              : t('status.milliseconds', {
+                                  value: formatNumber(snapshot.database.latencyMs, COMPANY),
+                                }),
+                          ],
+                        ]
+                      : []
+                  }
+                />
+              </div>
+
+              <p className="mt-4 text-xs text-black/60" data-testid="last-checked">
+                {snapshot.checkedAt
+                  ? t('status.lastChecked', { time: formatTime(snapshot.checkedAt, COMPANY) })
+                  : t('status.checkingServices')}
+              </p>
+              <p className="mt-1 text-xs text-black/60">
+                {t('status.companyContext', { locale: COMPANY.locale, timeZone: COMPANY.timeZone })}
+              </p>
+            </section>
           </div>
-
-          <section aria-labelledby="checks-heading" className="mt-8">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 id="checks-heading" className="text-lg font-semibold">
-                Service checks
-              </h2>
-              <button
-                type="button"
-                onClick={() => void refresh()}
-                disabled={checking}
-                className="rounded bg-black px-4 py-2 text-sm font-medium text-white hover:bg-black/80 disabled:cursor-wait disabled:bg-black/40"
-              >
-                {checking ? 'Checking…' : 'Refresh'}
-              </button>
-            </div>
-
-            <div className="mt-4 grid gap-4 sm:grid-cols-2" aria-live="polite">
-              <StatusCard
-                testId="api-status"
-                title="API"
-                state={snapshot.api.state}
-                upLabel="Operational"
-                details={
-                  snapshot.api.state === 'up'
-                    ? [
-                        ['Version', snapshot.api.version ?? '—'],
-                        [
-                          'Uptime',
-                          snapshot.api.uptimeSeconds === undefined
-                            ? '—'
-                            : formatUptime(snapshot.api.uptimeSeconds),
-                        ],
-                      ]
-                    : []
-                }
-              />
-              <StatusCard
-                testId="db-status"
-                title="Database"
-                state={snapshot.database.state}
-                upLabel="Connected"
-                details={
-                  snapshot.database.state === 'up'
-                    ? [
-                        [
-                          'Response time',
-                          snapshot.database.latencyMs === undefined
-                            ? '—'
-                            : `${snapshot.database.latencyMs} ms`,
-                        ],
-                      ]
-                    : []
-                }
-              />
-            </div>
-
-            <p className="mt-4 text-xs text-black/60">
-              {snapshot.checkedAt
-                ? `Last checked ${snapshot.checkedAt.toLocaleTimeString()}`
-                : 'Checking services…'}
-            </p>
-          </section>
-        </div>
-      </main>
+        </main>
+      </div>
     </div>
   );
 }
@@ -237,10 +259,50 @@ function Brand() {
   );
 }
 
-const STATE_LABEL: Record<Exclude<CheckState, 'up'>, string> = {
-  checking: 'Checking…',
-  down: 'Unavailable',
-};
+/** UX-L10N-04: switching applies immediately, without a reload. */
+function LanguageSwitch({ tone }: { tone: 'dark' | 'light' }) {
+  const { t, i18n } = useTranslation();
+  const current: Language = isLanguage(i18n.language) ? i18n.language : 'en';
+  const choose = (lang: Language) => {
+    void i18n.changeLanguage(lang);
+    rememberLanguage(window.localStorage, lang);
+  };
+  const frame = tone === 'dark' ? 'border-white/40' : 'border-black/20';
+  return (
+    <div
+      role="group"
+      aria-label={t('language.label')}
+      className={`flex overflow-hidden rounded border text-xs font-semibold ${frame}`}
+    >
+      {LANGUAGES.map((lang) => {
+        const active = lang === current;
+        const look =
+          tone === 'dark'
+            ? active
+              ? 'bg-white text-black'
+              : 'text-white hover:bg-white/10'
+            : active
+              ? 'bg-black text-white'
+              : 'text-black hover:bg-black/5';
+        return (
+          <button
+            key={lang}
+            type="button"
+            lang={lang}
+            aria-pressed={active}
+            title={t(`language.${lang}`)}
+            data-testid={`lang-${lang}`}
+            onClick={() => choose(lang)}
+            className={`px-2.5 py-1.5 uppercase ${look}`}
+          >
+            <span aria-hidden="true">{lang}</span>
+            <span className="sr-only">{t(`language.${lang}`)}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 
 function StatusCard(props: {
   testId: string;
@@ -249,7 +311,13 @@ function StatusCard(props: {
   upLabel: string;
   details: [string, string][];
 }) {
-  const label = props.state === 'up' ? props.upLabel : STATE_LABEL[props.state];
+  const { t } = useTranslation();
+  const label =
+    props.state === 'up'
+      ? props.upLabel
+      : props.state === 'checking'
+        ? t('status.checking')
+        : t('status.unavailable');
   return (
     <article
       data-testid={props.testId}
@@ -261,7 +329,7 @@ function StatusCard(props: {
         {/* Shape, not colour, distinguishes states: filled = up, hollow = down, dashed = checking */}
         <span
           aria-hidden="true"
-          className={`inline-block size-3 rounded-full border-2 border-black ${
+          className={`inline-block size-3 shrink-0 rounded-full border-2 border-black ${
             props.state === 'up' ? 'bg-black' : props.state === 'checking' ? 'border-dashed' : ''
           }`}
         />
