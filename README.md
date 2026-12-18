@@ -2,8 +2,8 @@
 
 Multi-tenant, multi-company enterprise business management for Indonesia: inventory, procure-to-pay and order-to-cash. This is a **portfolio reference implementation** that demonstrates enterprise patterns. It is **not certified tax-compliance software**.
 
-> **Status: P0.3 (Application runtime and core audit foundation)**, reported and awaiting Product Owner review. P0.1 (repository, tooling, app shell, dev environment) and P0.2 (database roles, migrations, tenant context, row-level security) are complete and approved.
-> There is still no sign-in, no business schema and no business transaction. P0.3 adds the API runtime (correlation IDs, localized error envelope, validation, redacting logs), English and Bahasa Indonesia localization, a company-timezone clock, the Graphile Worker job runtime and the append-only audit writer with data classification ([docs/09-database-design.md](docs/09-database-design.md)). Each phase starts only after explicit Product Owner approval. See [docs/delivery-phase-strategy.md](docs/delivery-phase-strategy.md).
+> **Status: P0.4 (Authentication, sessions and MFA)**, reported and awaiting Product Owner review. P0.1 (repository, tooling, app shell), P0.2 (database roles, migrations, tenant context, row-level security) and P0.3 (API runtime, localization, jobs, audit writer) are complete and approved.
+> P0.4 adds sign-in with server-side sessions, TOTP two-step verification with recovery codes, tenant selection, CSRF protection, login rate limiting, a security audit trail and trusted-proxy client IPs ([docs/phase-reports/P0.4-report.md](docs/phase-reports/P0.4-report.md)). There are still no roles beyond an interim "privileged" flag, no organization management and no business transactions. Each phase starts only after explicit Product Owner approval. See [docs/delivery-phase-strategy.md](docs/delivery-phase-strategy.md).
 
 ## Stack
 
@@ -23,11 +23,13 @@ The architecture decisions are recorded in [docs/08-system-architecture.md](docs
 apps/api/        Fastify API (src/server.ts) and background worker (src/worker.ts), one image
   migrations/    Versioned, forward-only SQL migrations (run as app_owner)
   src/db/        Role bootstrap, migrator, job schema, tenant context (withTenantTransaction), runtime-role self-check
-  src/audit/     Audit writer, allow-list policies, pre-persistence redaction
+  src/audit/     Audit writer, security events, allow-list policies, pre-persistence redaction
+  src/iam/       Authentication: passwords, sessions, TOTP MFA, recovery codes, rate limits, CSRF, auth routes
+  src/dev/       Development-only demo seed (refuses to run in production)
   src/jobs/      Job definitions, transactional enqueue, worker task runtime
   src/kernel/    Classification catalog, logging, errors, validation, company clock, identities
   src/i18n/      Server messages in English and Bahasa Indonesia
-apps/web/        React SPA: monochrome shell, EN/ID language switch, system-status screen
+apps/web/        React SPA: sign-in and MFA screens, tenant picker, account security, monochrome shell, EN/ID
 infra/caddy/     Caddyfile for the Compose web container
 scripts/         check-monochrome.mjs (design-system guard), secret-scan.mjs
 docs/            Approved planning deliverables (PRD, requirements, architecture, phase strategy)
@@ -37,15 +39,25 @@ docs/            Approved planning deliverables (PRD, requirements, architecture
 ## Quick start with Docker Compose
 
 ```bash
-cp .env.example .env          # then set POSTGRES_PASSWORD and the three DB_*_PASSWORD values
+cp .env.example .env          # set POSTGRES_PASSWORD, the three DB_*_PASSWORD values and MFA_ENCRYPTION_KEYS
 docker compose up --build
 ```
 
-Then open <http://localhost:8080>. The status screen shows **API: Operational** and **Database: Connected**. The **EN | ID** switch in the top bar changes the language immediately.
+Then open <http://localhost:8080>. You see the sign-in screen. Accounts are created by invitation in a later phase; for local development, create demo accounts with the seed (below). After sign-in the status screen shows **API: Operational** and **Database: Connected**. The **EN | ID** switch changes the language immediately and, when signed in, is saved on the account.
+
+### Demo accounts (development only)
+
+```bash
+# needs DATABASE_URL (app_runtime), DATABASE_PLATFORM_URL (app_platform) and SEED_PASSWORD in .env
+npm run dev:seed -w apps/api
+```
+
+This creates two tenants (`DEMO`, `DEMO-2`) and two accounts that sign in with `SEED_PASSWORD`: `owner@demo.stockwise.test` (privileged in `DEMO`: must set up two-step verification at first sign-in) and `staff@demo.stockwise.test` (member of both tenants: chooses one after sign-in). The seed refuses to run when `NODE_ENV=production`.
 
 - API through the web container: `http://localhost:8080/api/v1/health`, `http://localhost:8080/api/v1/ready`
 - PostgreSQL is published on `127.0.0.1:${POSTGRES_HOST_PORT:-5432}` for local tools only.
 - Clean restart: `docker compose down -v && docker compose up --build`. The `-v` flag removes the database volume.
+- Compose puts Caddy on a dedicated `edge` network at a fixed address (`172.31.250.2`), and the API trusts forwarded client IPs only from that address. Override `EDGE_SUBNET`, `EDGE_DYNAMIC_RANGE`, `EDGE_GATEWAY` and `EDGE_PROXY_IP` if the subnet collides with yours.
 
 ## Running on the host (without Docker)
 
@@ -81,7 +93,26 @@ Responses never include connection strings or driver error text. Failures are lo
 ## Background jobs and audit
 
 - Jobs run in the `worker` service (Graphile Worker) as `app_runtime`. A tenant job is enqueued inside the business transaction, carries identifiers only, and runs in its own tenant transaction under the service identity `system:job-runtime` (with "on behalf of" the initiating user). Failed jobs retry with exponential backoff up to their attempt limit.
-- Audit records (`audit.audit_events`) are written in the same transaction as the change, are append-only (no role can update or delete them), and contain only allow-listed, classified and redacted values: SECRET values are never stored, RESTRICTED identifiers are masked. The audit UI arrives in P0.5.
+- Audit records (`audit.audit_events`) are written in the same transaction as the change, are append-only (no role can update or delete them), and contain only allow-listed, classified and redacted values: SECRET values are never stored, RESTRICTED identifiers are masked. Authentication events go to `audit.security_events` under the same rules. The audit UI arrives in P0.5.
+
+## Authentication and sessions
+
+Details: [ADR-006](docs/architecture-decisions/ADR-006-authentication-and-sessions.md) and [docs/09-database-design.md](docs/09-database-design.md) §5.6–5.9. The values below are proposed and await Product Owner approval.
+
+- Passwords: argon2id (64 MiB, 3 iterations, 4 lanes), 15–128 characters, no composition rules, screened against a small offline blocklist. Sign-in errors never say whether the account exists.
+- Sessions are server-side. The browser holds two opaque tokens in `HttpOnly`, `Secure`, `SameSite=Strict`, host-only cookies; the database stores only their SHA-256 digests. Access 10 min, idle 30 min, absolute 12 h; refresh tokens rotate, and reuse of an old one revokes the session.
+- Two-step verification: TOTP (any authenticator app) with 10 single-use recovery codes. It is mandatory for privileged memberships. TOTP secrets are encrypted with AES-256-GCM using keys from `MFA_ENCRYPTION_KEYS` (never stored in the database).
+- The tenant is chosen after sign-in and stored on the session; every tenant request re-checks the membership. The browser never supplies a trusted tenant id.
+- State-changing requests need an allowed `Origin` (`APP_ORIGINS`) and the `X-Stockwise-Request` header; no CORS is granted.
+- Repeated failures are rate limited per account, account+IP and IP (429 with `Retry-After`).
+- Security events (sign-in, MFA, password change, session reuse) go to the append-only `audit.security_events` table, with no passwords, codes or tokens.
+
+| Variable              | Purpose                                                                                                       |
+| --------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `MFA_ENCRYPTION_KEYS` | `id:base64key` list (32-byte keys) for TOTP secret encryption. Required                                       |
+| `MFA_ACTIVE_KEY_ID`   | Key id used for new secrets. Required                                                                         |
+| `APP_ORIGINS`         | Allowed browser origins for state-changing requests. Required in production                                   |
+| `TRUSTED_PROXIES`     | IPs/CIDRs whose `X-Forwarded-For` is trusted. Empty: forwarded headers are ignored. Compose sets the Caddy IP |
 
 ## Database and tenant isolation
 
