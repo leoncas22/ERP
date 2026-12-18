@@ -3,12 +3,12 @@
 | Field | Value |
 |---|---|
 | Document | Delivery Phase Strategy (planning and implementation governance) |
-| Version | 1.5. The baseline (v1.1) was APPROVED by the Product Owner on 2026-12-17, with the decisions in §8.1 and §8.2. v1.4 applies the PO-approved P0.2/P0.3 swap (2026-12-18) and the approved data-protection policy for the core audit writer (§2.4). The PRD version is unchanged: resequencing is not a scope change (DC-08). v1.5 records P0.3 COMPLETE and the PO decisions from the P0.3 review (§8.3) |
+| Version | 1.6. The baseline (v1.1) was APPROVED by the Product Owner on 2026-12-17, with the decisions in §8.1 and §8.2. v1.4 applies the PO-approved P0.2/P0.3 swap (2026-12-18) and the approved data-protection policy for the core audit writer (§2.4). The PRD version is unchanged: resequencing is not a scope change (DC-08). v1.5 records P0.3 COMPLETE and the PO decisions from the P0.3 review (§8.3). v1.6 records P0.4 as implemented and reported, with the P0.4 values proposed for approval (§2.4) |
 | Date | 2026-12-18 |
 | Source | Product Owner direction of 2026-12-16 ("strict Phase-by-Phase Development Strategy"). Refines [PRD §17 Release Phasing](02-prd.md#17-release-phasing-retained-detailed-in-deliverable-12) |
 | Baseline | [PRD v1.2](02-prd.md) · [08 System Architecture (proposed)](08-system-architecture.md) · [Traceability matrix](traceability-matrix.md) |
 | Detailed phase map | **Reserved for Deliverable 12** (Implementation Roadmap). This document fixes the phase structure, gates and protocol; 12 fixes the per-subphase requirement allocation, acceptance criteria and estimates |
-| Status of work | **P0.1 COMPLETE** and **P0.2 COMPLETE** (PO approvals of 2026-12-18; [P0.1 report](phase-reports/P0.1-report.md), [P0.2 report](phase-reports/P0.2-report.md)). **P0.3 COMPLETE** (PO approval of 2026-12-18; [P0.3 report](phase-reports/P0.3-report.md)). **P0.4 Authentication, Sessions & MFA is authorized and in progress** ([P0.4 report](phase-reports/P0.4-report.md)). P0.5 needs explicit PO approval |
+| Status of work | **P0.1 COMPLETE** and **P0.2 COMPLETE** (PO approvals of 2026-12-18; [P0.1 report](phase-reports/P0.1-report.md), [P0.2 report](phase-reports/P0.2-report.md)). **P0.3 COMPLETE** (PO approval of 2026-12-18; [P0.3 report](phase-reports/P0.3-report.md)). **P0.4 Authentication, Sessions & MFA is implemented and reported, awaiting PO review** ([P0.4 report](phase-reports/P0.4-report.md)). P0.5 needs explicit PO approval |
 
 ---
 
@@ -96,6 +96,28 @@ These values are needed to build and test P0.1–P0.5. All other Deliverable 11 
 
 The catalog and allow-lists are in [09 §10](09-database-design.md).
 
+**P0.4 values: PROPOSED, awaiting PO approval (gate E-4).** P0.4 was built on the PO's instruction of 2026-12-18 (E-7) with the values below. They are kept in one place in code (`apps/api/src/iam/policy.ts`, `password.ts`, `totp.ts`), so a changed value is one edit plus its tests. Details: [ADR-006 implementation notes](architecture-decisions/ADR-006-authentication-and-sessions.md#implementation-notes-p04-2026-12-18).
+
+| Area | Proposed value |
+|---|---|
+| Access token | 10 minutes |
+| Idle timeout (refresh expiry) | 30 minutes |
+| Absolute timeout | 12 hours |
+| Unfinished sign-in steps | 10 minutes |
+| Step-up | A fresh TOTP code per sensitive action (recovery-code regeneration, password change); no time window |
+| Cookies | `__Host-sw_session` and `__Secure-sw_refresh`: HttpOnly, Secure, SameSite=Strict, host-only |
+| CSRF / CORS | Allowed Origin (Referer only when Origin is absent) + `Sec-Fetch-Site` + custom header; no CORS |
+| argon2id | m = 64 MiB, t = 3, p = 4 |
+| Password policy | 15–128 characters, no composition rules, offline seed blocklist and structural checks, no email local part |
+| Throttling | Sign-in: 5 failures per account+IP / 15 min, 20 per account / 1 h, 100 attempts per IP / 15 min. TOTP: 5 / 15 min. Recovery codes: 5 / 1 h, then the factor locks. Password-change checks: 5 / 15 min |
+| TOTP | SHA-1, 6 digits, 30 s, ±1 step, no replay |
+| Recovery codes | 10 per set, 80-bit, salted SHA-256 |
+| TOTP key management | AES-256-GCM, keyring `MFA_ENCRYPTION_KEYS` with versioned ids, `MFA_ACTIVE_KEY_ID` selects the key for new secrets; old ids stay for decryption. Re-encryption on rotation is not yet automated |
+| Session invalidation | As ADR-006 implementation notes |
+| Authentication audit | 11 security event actions in `audit.security_events` ([09 §5.9](09-database-design.md)) |
+
+Still open from this area: breached-password corpus source and update cadence; invitation, password-reset and MFA-reset lifetimes and their rate limits (not built until those flows exist).
+
 ---
 
 ## 3. Implementation phases (P0–P4)
@@ -109,7 +131,7 @@ The subphases below are the PO's breakdown. **Exit evidence** combines the PO's 
 | P0.1 | Repository, tooling & application shell (development environment and CI) | COMPLETE (2026-12-18) |
 | P0.2 | Database & multi-tenant isolation (roles, migrations, tenant context, RLS) | COMPLETE (2026-12-18) |
 | P0.3 | Application runtime & core audit foundation (API runtime, EN/ID localization, company-timezone clock, job runtime, core audit writer) | COMPLETE (2026-12-18) |
-| P0.4 | Authentication, sessions & MFA | Authorized 2026-12-18 |
+| P0.4 | Authentication, sessions & MFA | Implemented and reported 2026-12-18; awaiting PO review |
 | P0.5 | RBAC, organization management & audit UI | Not started |
 
 **Note N-1 (2026-12-18). Resolved: the PO approved the swap on 2026-12-18; the table above shows the approved sequence.** Original note, kept for the record: The PO instruction of 2026-12-18 authorized "P0.2 — Database & Multi-Tenant Foundation". In the table above that content is **P0.3**, and P0.2 is the frontend and backend application foundations. The work was executed as instructed and is reported as P0.2. Proposed resolution: **swap the two rows**:
@@ -410,6 +432,7 @@ These decisions resolve the open items of the [P0.3 report](phase-reports/P0.3-r
 
 | Version | Date | Summary |
 |---|---|---|
+| 1.6 | 2026-12-18 | Status: P0.4 implemented and reported, awaiting PO review. §2.4: P0.4 values listed as proposed for approval. No baseline change |
 | 1.5 | 2026-12-18 | PO approvals: P0.3 COMPLETE; P0.3 review decisions PD-01…PD-05 (§8.3). P0.4 authorized. Phase order and earlier decisions unchanged; PRD unchanged |
 | 1.4 | 2026-12-18 | PO approvals: P0.2 COMPLETE; P0.2/P0.3 swap (note N-1 resolved); data-protection policy for the core audit writer (§2.4). P0.3 authorized. PRD unchanged |
 | 1.3 | 2026-12-18 | Status: P0.2 (database and multi-tenant foundation) implemented and reported. Note N-1 records the P0.2/P0.3 numbering deviation, the deferred audit writer core and the gate status, for PO confirmation. No baseline change |

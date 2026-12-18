@@ -3,11 +3,11 @@
 | Field | Value |
 |---|---|
 | Document | Database Design: conventions, tenant isolation, roles, migrations, and the physical model per slice |
-| Version | 0.2 (P0.2 slice **approved** by the PO on 2026-12-18; P0.3 slice **proposed, awaiting PO approval**) |
+| Version | 0.3 (P0.2 and P0.3 slices **approved** by the PO on 2026-12-18; P0.4 slice **proposed, awaiting PO approval**) |
 | Date | 2026-12-18 |
-| Scope of this version | P0.2 slice: database roles, migration mechanism, tenant context, RLS, tenant registry, idempotency store (§5.1–5.2). P0.3 slice: audit records (§5.4), background-job schema (§5.5), data classification catalog and audit allow-lists (§10). Later slices are added as their phases are authorized |
+| Scope of this version | P0.2 slice: database roles, migration mechanism, tenant context, RLS, tenant registry, idempotency store (§5.1–5.2). P0.3 slice: audit records (§5.4), background-job schema (§5.5), data classification catalog and audit allow-lists (§10). P0.4 slice: identity context (§4.4), identities, memberships and sessions (§5.6), MFA factors and recovery codes (§5.7), rate limits (§5.8), the security audit trail and trusted client IP (§5.9). Later slices are added as their phases are authorized |
 | Baseline | [08 System Architecture](08-system-architecture.md) §4.1, §5, §6.1, §9.1, §13.3 · [ADR-002](architecture-decisions/ADR-002-multi-tenant-isolation.md) · [ADR-003](architecture-decisions/ADR-003-data-access-and-authorization.md) · [ADR-009](architecture-decisions/ADR-009-backend-framework-and-data-access.md) · [ADR-011](architecture-decisions/ADR-011-decimal-arithmetic-and-time.md) |
-| Implementation | `apps/api/migrations/`, `apps/api/src/db/`, `apps/api/src/tenancy/`, `apps/api/src/kernel/`, `apps/api/src/audit/`, `apps/api/src/jobs/` |
+| Implementation | `apps/api/migrations/`, `apps/api/src/db/`, `apps/api/src/tenancy/`, `apps/api/src/kernel/`, `apps/api/src/audit/`, `apps/api/src/jobs/`, `apps/api/src/iam/` |
 
 ---
 
@@ -67,10 +67,10 @@ RLS enforces **only the tenant boundary**. Company, branch and warehouse scope a
 | Source | Status |
 |---|---|
 | `internal-harness` | P0.2: the integration test harness only |
-| `verified-membership` | Authentication phase: `IAM.resolveRequestContext` after verifying an ACTIVE membership of the session identity. A tenant ID sent by the browser is a selector to verify, never proof (BR-TEN-02, BT-07) |
+| `verified-membership` | P0.4: `AuthService.tenantContextFor` (`apps/api/src/iam/service.ts`). The session row stores the tenant the user selected (`active_tenant_id`). On **every** tenant-scoped request the service re-reads that tenant's membership for the session identity inside the tenant transaction and requires it to be ACTIVE; otherwise the request fails with `TENANT_SELECTION_REQUIRED` and no data is read. Selecting a tenant (`POST /api/v1/auth/tenant`) is accepted only for an ACTIVE membership read under the identity context (§4.4); any other id gets `NOT_FOUND`, so a tenant id sent by the browser is a selector to verify, never proof (BR-TEN-02, BT-07) |
 | `system-job` | P0.3 job runtime (`apps/api/src/jobs/runtime.ts`): the worker validates the job envelope, establishes the context from its tenant id and re-checks the tenant row inside the transaction before the handler runs (SY-01…03, §5.5) |
 
-No HTTP route (P0.2, P0.3) creates or selects a tenant context, and none lets a client choose one.
+No HTTP route takes a tenant id as authority. Since P0.4 the only route that names a tenant is the selection route above, and it only verifies the caller's own membership.
 
 ### 4.3 Failure behavior (fail closed)
 
@@ -83,9 +83,20 @@ No HTTP route (P0.2, P0.3) creates or selects a tenant context, and none lets a 
 | Context for a tenant that does not exist | `TenantContextError TENANT_NOT_FOUND`, nothing runs |
 | Pooled connection after commit or rollback | Setting is empty; the next query without a new context fails (tested on one physical connection) |
 
+### 4.4 Identity context (P0.4)
+
+Before a tenant is selected, a signed-in user must be able to list **their own** memberships across tenants (tenant picker, IAM-07). That read cannot use a tenant context.
+
+| Element | Definition |
+|---|---|
+| Setting | `app.identity_id`, transaction-local, set by `withIdentityTransaction(db, identityId, fn)` (`apps/api/src/db/identity-context.ts`) from the **server-side session**, never from request data |
+| How it is read | `iam.current_identity_id()`: same shape as `kernel.current_tenant_id()`; raises 42501 "identity context is not set" when missing or empty |
+| Where it applies | Only the `memberships_select` policy (§5.6): with a tenant context set, a membership row is visible only in its tenant; without one, only the identity's own rows. Inserts and updates always need a tenant context |
+| Fail closed | No tenant and no identity context → 42501, never rows (tested: "membership RLS: no context fails closed…") |
+
 <a id="5-physical-model-p02-slice"></a>
 
-## 5. Physical model (P0.2 and P0.3 slices)
+## 5. Physical model (P0.2, P0.3 and P0.4 slices)
 
 ### 5.1 `tenancy.tenants` — tenant registry (global)
 
@@ -231,6 +242,108 @@ Requirement: ADR-005, SY-04, 08 §3.2. Installed by Graphile Worker's own forwar
 | Retries | Per-job `maxAttempts` (default 5, 1–25); Graphile Worker's exponential backoff; a failed attempt's tenant transaction (including its audit records) rolls back. Exhausted jobs stay in the table for inspection. The stored `last_error` is sanitized (no credential-shaped text, no stack) |
 
 
+### 5.6 `iam` — identities, memberships and sessions (P0.4)
+
+Requirement: IAM-02, IAM-05, IAM-07, NFR-SEC-04/05, ADR-006. Migration `0005_iam_authentication`. Code: `apps/api/src/iam/`.
+
+**Global vs tenant-owned.** One identity works across tenants (IAM-07), so `iam.identities`, `iam.sessions` and the credential tables in §5.7 are **global** (no `tenant_id`, not covered by T-1…T-7). Only `iam.memberships` is tenant-owned. The runtime role can technically read every identity row; access is confined to `AuthService`, and no route returns another user's identity. Per-identity RLS on the global tables is an open item (DB-10).
+
+`iam.identities`
+
+| Column | Notes |
+|---|---|
+| `id` uuid PK | |
+| `email` text, unique | Stored lower-case and trimmed (`identities_email_format`); ≤ 254 characters. RESTRICTED in audit (masked) |
+| `display_name` text | 1–120 characters |
+| `password_hash` text | **argon2id only** (`check password_hash like '$argon2id$%'`): a plaintext or other-algorithm value cannot be stored. SECRET |
+| `password_changed_at`, `created_at`, `updated_at` timestamptz | |
+| `status` | `ACTIVE` or `DISABLED`. A disabled identity cannot sign in, and every request with an existing session fails at once (the session lookup joins `status = 'ACTIVE'`) |
+| `preferred_language` | `en` or `id` (FR-IAM-10) |
+
+Grants: `app_runtime` SELECT, INSERT, and UPDATE of `password_hash`, `password_changed_at`, `preferred_language`, `updated_at` only (it cannot change `email` or `status`).
+
+`iam.memberships` (tenant-owned, §3 pattern)
+
+| Column | Notes |
+|---|---|
+| `tenant_id` uuid | Default `kernel.current_tenant_id()`; FK to `tenancy.tenants` |
+| `id` uuid | PK `(tenant_id, id)` |
+| `identity_id` uuid | FK to `iam.identities`; unique per tenant |
+| `status` | `ACTIVE` / `DISABLED`. Checked on every tenant-scoped request (IAM-05) |
+| `privileged` boolean | **Interim marker** for Tenant Owner / Tenant Administrator until roles exist (P0.5). Any ACTIVE privileged membership makes MFA mandatory for the identity (IAM-06) |
+
+RLS enabled + forced. `memberships_select`: tenant context → `tenant_id = kernel.current_tenant_id()`; otherwise `identity_id = iam.current_identity_id()` (§4.4). `memberships_insert` / `memberships_update`: tenant context only. Grants: SELECT, INSERT, UPDATE of `status`, `privileged`, `updated_at`.
+
+`iam.sessions`
+
+| Column | Notes |
+|---|---|
+| `id` uuid PK | Never sent to the browser |
+| `identity_id` | FK |
+| `access_token_hash`, `refresh_token_hash` bytea(32), unique | **SHA-256 digests** of opaque 256-bit tokens. The tokens themselves exist only in the browser's cookies (tested: "stores only SHA-256 digests of session tokens") |
+| `access_expires_at`, `refresh_expires_at`, `absolute_expires_at` | `sessions_expiry_order`: access and refresh never outlive the absolute expiry |
+| `auth_state` | `MFA_PENDING`, `MFA_ENROLLMENT_REQUIRED`, `MFA_REENROLLMENT_REQUIRED`, `AUTHENTICATED`. Only `AUTHENTICATED` may read tenant data or refresh |
+| `mfa_verified_at` | Last second-factor verification |
+| `active_tenant_id` | FK to tenants. A selector re-verified on every request (§4.2) |
+| `ip` inet, `user_agent` text ≤ 512 | At creation |
+| `rotated_at`, `revoked_at`, `revoked_reason` | `revoked_reason` is a code: `sign_out` (also used when a new sign-in replaces the browser's session), `refresh_reuse`, `mfa_enrolled`, `password_changed`. A revoked row is never valid again |
+
+Grants: SELECT, INSERT, UPDATE of the token, expiry, state, tenant, rotation and revocation columns. No DELETE: sessions are revoked, not removed (a cleanup job belongs to P4.5, DB-11).
+
+`iam.rotated_refresh_tokens`: `token_hash` bytea(32) PK, `session_id`, `rotated_at`. Every superseded refresh digest is kept so reuse can be detected: a reuse within the 20-second grace window (two tabs refreshing at once) is answered with 204 and no new cookies; a later reuse revokes the session (`refresh_reuse`). Grants: SELECT, INSERT.
+
+### 5.7 `iam` — MFA factors and recovery codes (P0.4)
+
+`iam.totp_factors`
+
+| Column | Notes |
+|---|---|
+| `status` | `PENDING` (enrollment started) or `ACTIVE`; at most one of each per identity (`totp_factors_one_per_status`) |
+| `key_id` | Id of the encryption key used (`^[a-z0-9][a-z0-9_-]{0,31}$`), so keys can rotate |
+| `secret_encrypted` bytea (≥ 48 bytes) | The TOTP secret, **AES-256-GCM encrypted** by the application: `iv(12) ‖ tag(16) ‖ ciphertext`, AAD = `key_id|identity_id`, so a ciphertext copied to another identity does not decrypt. Keys come from `MFA_ENCRYPTION_KEYS` (never the database). SECRET |
+| `last_used_step` bigint | Last accepted TOTP time step. Verification accepts only a later step and updates it under `FOR UPDATE`: **a code cannot be replayed** (tested) |
+| `confirmed_at` | Set exactly when ACTIVE (`totp_factors_confirmed_check`) |
+
+`iam.recovery_codes`: `salt` bytea(16), `code_hash` bytea(32) = SHA-256(salt ‖ normalized code), `used_at`. Codes are 80-bit random values shown once; only the salted hash is stored. A used code stays (with `used_at`) for history. Enrolling again or regenerating **deletes the whole previous set**.
+
+Grants for both: SELECT, INSERT, DELETE, and UPDATE of the state columns only.
+
+### 5.8 `iam.rate_limits` (P0.4)
+
+Store of the `rate-limiter-flexible` PostgreSQL limiter (`key` varchar(255) PK, `points`, `expire`). The key is `rl_<limiter>:` + a **SHA-256 hex digest** of the limited parts, so neither emails nor IP addresses are stored (tested: "the rate-limit table stores digests, never emails or IPs"). Expired rows are cleared by the library's timer. Shared by every API replica. Grants: full DML for `app_runtime`.
+
+### 5.9 `audit.security_events` — security audit trail (P0.4, global, append-only)
+
+Requirement: AUD-01 (authentication and MFA events), MFA-10, NFR-SEC-04, PD-04. Writer: `recordSecurityEvent` (`apps/api/src/audit/security-events.ts`).
+
+Authentication events often have no tenant (a failed sign-in, the tenant picker), so they cannot live in the tenant-owned `audit.audit_events`. This table is **global** and is not readable by the runtime role.
+
+| Column | Notes |
+|---|---|
+| `id` uuid PK | Generated by the application (the runtime cannot `RETURNING` without SELECT) |
+| `occurred_at` | `now()` |
+| `actor_type`, `actor_id` | `user` + identity UUID, `anonymous` + null, or `service` + `system:<name>` |
+| `action` | `iam.session.sign_in`, `iam.session.signed_out`, `iam.session.refresh_reused`, `iam.session.tenant_selected`, `iam.mfa.enrollment_started`, `iam.mfa.enrolled`, `iam.mfa.verified`, `iam.mfa.recovery_code_used`, `iam.mfa.recovery_codes_regenerated`, `iam.mfa.factor_locked`, `iam.identity.password_changed` |
+| `outcome` | `success` / `failure` |
+| `target_type`, `target_id` | `iam.identity` + the identity id, when known |
+| `context_tenant_id` | The session's verified tenant, never a client value |
+| `correlation_id`, `ip`, `user_agent` | `ip` is the trusted client address (below) |
+| `metadata` jsonb | Allow-listed facts only (§10.4) |
+
+Grants: `app_runtime` **INSERT only**. Triggers `security_events_no_update_delete` and `security_events_no_truncate` call `audit.reject_mutation()`, which now names the table in its message ("audit.security_events is append-only (UPDATE rejected)"); they apply to every role (tested). There is no read path or UI yet (P0.5 audit UI, DB-12).
+
+Success events commit in the same transaction as the change they record. Failure events (wrong password, wrong code, rate-limit refusal) are written on their own, because no change happens.
+
+**Client IP and trusted proxies (PD-04).** `ip` here, in `iam.sessions` and in `audit.audit_events` is Fastify's `req.ip`:
+
+| Layer | Rule |
+|---|---|
+| API | `trustProxy` is set from `TRUSTED_PROXIES` (IP or CIDR list, validated at start-up). Empty → `false`: forwarding headers are ignored and `req.ip` is the TCP peer. Only a request whose peer is in the list has its `X-Forwarded-For` used (tested both ways, including spoofed headers) |
+| Compose | The edge proxy (Caddy, `web`) has a fixed address on a dedicated `edge` network (`172.31.250.2`; dynamic addresses come from `.8/29`, so no other container can take it). `TRUSTED_PROXIES` defaults to exactly that address |
+| Caddy | `header_up X-Forwarded-For {remote_host}` **overwrites** any client-supplied value; `Forwarded`, `X-Real-IP`, `X-Client-IP`, `True-Client-IP` and `CF-Connecting-IP` are removed before the request reaches the API |
+| Verified in Docker | A spoofed `X-Forwarded-For`/`Forwarded`/`X-Real-IP` through Caddy, and a direct call to the API from another container with a spoofed header, were both recorded with the real peer address, never the spoofed one (P0.4 report) |
+| Limitation | On Docker Desktop, a browser on the host reaches Caddy through Docker's NAT, so host clients are recorded as the `edge` gateway address (`172.31.250.1`). In a real deployment the ingress in front of Caddy must be added to Caddy's own trusted proxies (DB-13) |
+
 ## 6. Roles and privileges
 
 ### 6.1 Roles
@@ -264,7 +377,7 @@ At startup the API **and the worker** run `assertRuntimeRoleIsSafe` (`apps/api/s
 | Immutability | An applied migration is never edited. Kysely refuses to run if an applied migration is missing from the folder |
 | Bookkeeping | Schema `migration` (tables `kysely_migration`, `kysely_migration_lock`), owned by `app_owner`, no runtime access |
 | Commands | `npm run db:setup` (bootstrap + migrate), `npm run db:migrate`, `npm run db:status`. Docker Compose runs `setup` in the one-shot `migrate` service before the API and the worker start. `migrate` also installs or upgrades the job schema (§5.5) |
-| Upgrade path | Verified on the existing Compose volume: P0.1 (empty) → 0001…0003 in P0.2; 0003 → 0004 plus the job schema in P0.3. Also stepwise in tests (to 0002 with data, then to latest, data kept) |
+| Upgrade path | Verified on the existing Compose volume: P0.1 (empty) → 0001…0003 in P0.2; 0003 → 0004 plus the job schema in P0.3; 0004 → 0005 in P0.4 (existing data kept). Clean state 0001…0005 on an empty PostgreSQL 18, then a second run reports "up to date" (P0.4). Also stepwise in tests (to 0002 with data, then to latest, data kept) |
 | Rollback in operations | Because migrations are forward-only, the operational rollback is a database restore from backup (NFR-REL-05, P4.5) plus redeploying the previous application version. Each migration is reviewed for backward compatibility with the running application version |
 
 Migrations so far:
@@ -275,6 +388,7 @@ Migrations so far:
 | `0002_tenant_registry` | `tenancy.tenants`, RLS, policies, grants |
 | `0003_idempotency_records` | `kernel.idempotency_records`, RLS, policy, grants |
 | `0004_audit_events` | Schema `audit`; `audit.audit_events`, indexes, RLS, policies, grants, append-only triggers (P0.3) |
+| `0005_iam_authentication` | Schema `iam`; `iam.current_identity_id()`; identities, memberships (RLS), sessions, rotated refresh tokens, TOTP factors, recovery codes, rate limits; `audit.security_events` with append-only triggers; `audit.reject_mutation()` message names the table (P0.4) |
 
 ## 8. Verification
 
@@ -308,11 +422,28 @@ P0.3 additions:
 
 P0.3 mutation checks: SECRET values kept instead of withheld → 2 failures; UPDATE/DELETE trigger removed → 1 failure; job handler run without re-establishing tenant context → 3 failures. See the P0.3 phase report.
 
+P0.4 additions (`auth.integration.test.ts`, 42 tests with `http-runtime.test.ts`; `iam-unit.test.ts`, 23 tests):
+
+| PO test requirement (P0.4) | Test group |
+|---|---|
+| Password verification, safe errors | "sign-in and safe errors" (5): same generic 401 for unknown account, wrong password and disabled identity; argon2id parameters; digests only |
+| Cookies | "success sets HttpOnly, Secure, SameSite=Strict host-only cookies; tokens never in the body" |
+| CSRF, CORS | "CSRF and CORS" (2) |
+| Tenant context never from the client | "tenant context comes from the session, never from the client" (5), including membership RLS (§4.4) |
+| MFA | "MFA enrollment, verification and enforcement" (3), "recovery codes" (3) |
+| Abuse protection | "login abuse protection" (2) |
+| Sessions | "session lifecycle" (6): sign-out, expiry, rotation, reuse detection, idle/absolute timeouts, pending sessions, re-sign-in |
+| Invalidation | "password change" (2), identity and membership disable |
+| Proxy headers | "trusted proxy client IP (PD-04)" (2) |
+| Audit | "security audit trail" (4): append-only, no secrets, required fields, masked email |
+
+P0.4 mutation checks: CSRF hook removed → 1 failure; revoked sessions accepted → 4 failures; any proxy trusted → 2 failures; TOTP replay protection removed → 1 failure; MFA enforcement skipped → 2 failures. See the P0.4 phase report.
+
 ## 9. Extensibility (planned slices, not implemented)
 
 | Schema | Module | Arrives with |
 |---|---|---|
-| `iam` | Identities, credentials, sessions, memberships, role assignments, MFA | Authentication; RBAC |
+| `iam` (extended) | Role assignments and permissions (replacing the interim `privileged` flag), invitations, password reset, MFA reset paths T and P | RBAC and organization (P0.5) and later |
 | `tenancy` (extended) | Companies, branches, business units, warehouses, Tax Business Locations, settings, numbering, period lock, support grants | Organization structure (P0.5), P1.4 |
 | `audit` (extended) | Platform-level audit for platform actions (tenant provisioning, support grants); monthly partitioning and retention purge | Organization / support access phases; DB-05 |
 | `mdm`, `inventory`, `valuation`, `procurement`, `sales`, `finance`, `tax`, `approvals`, `notifications`, `reporting` | Business modules (08 §4.1) | P1–P4 |
@@ -350,6 +481,7 @@ Approved policy: strategy §2.4 (PO data-protection rules 1–10). Code: `apps/a
 |---|---|---|
 | `tenancy.tenant` | `code`, `name`, `status`, `default_language`: INTERNAL | `reason`: INTERNAL |
 | `kernel.job` | — | `job_name`, `job_id`, `attempt`: INTERNAL |
+| `iam.identity` (security events, P0.4) | — | `reason`, `method`, `state`, `sessions_revoked`, `codes_remaining`, `codes_issued`, `rehashed`, `limiter`: INTERNAL. `attempted_email`: RESTRICTED, masked (only for attempts on unknown accounts). Passwords, TOTP secrets and codes, recovery codes and session tokens are never passed to the writer; the integration test scans the stored rows for every such value issued in the run |
 
 Later modules add their policies (for example cost fields as CONFIDENTIAL, NPWP and bank accounts as RESTRICTED) in the phase that introduces the entity.
 
@@ -362,12 +494,17 @@ pino censors credential-named keys at the top level and one level down, `Authori
 | ID | Item |
 |---|---|
 | DB-01 | Idempotency record retention (how long keys are kept before purge) belongs in Deliverable 11. Until then records are kept |
-| DB-02 | `actor_id` gains its foreign key to `iam` identities in the authentication phase |
+| DB-02 | `actor_id` gains its foreign key to `iam` identities in the authentication phase. **Status P0.4:** not added. `audit.audit_events.actor_id` is text (it also holds `system:<name>` service identities), so a plain FK does not fit; proposed: keep the format check and validate user actors in the writer, or split the column, decided with P0.5 |
 | DB-03 | Tenant name length limit and other field limits are not specified in 03; only "not blank" is enforced. Limits to be set in 10/11 |
 | DB-04 | `app_reporting` and `maintenance` roles (08 §5.5) are deferred to the phases that use them |
 | DB-05 | **Decided 2026-12-18 (PD-01, PD-02):** monthly partitioning is prepared before go-live; the 7-year purge is **not** approved as an automatic rule; retention becomes configurable with legal holds. Original item: Audit partitioning by month (08 §12.5) and the retention purge (FR-AUD-05, 7 years default) are deferred: a partitioned table cannot satisfy the conformance rules without per-partition policies, and there is no production data yet. Proposed: convert `audit.audit_events` to monthly partitions in a dedicated migration before go-live, with the purge as a `maintenance` job |
 | DB-06 | **Decided 2026-12-18 (PD-03):** a platform audit trail must exist before tenant provisioning or platform administration ships. Original item: Platform actions (tenant provisioning by `app_platform`) are not yet audited: there is no platform audit table and the platform role has no access to tenant audit records. Proposed: a platform audit table with the organization / platform-administration phase |
-| DB-07 | **Decided 2026-12-18 (PD-04), implemented in P0.4** (§5.6). Original item: `ip` is the direct peer address because the API does not trust proxy headers (`trustProxy: false`). Behind Caddy it is the proxy's address. Proposed: trust exactly the Compose/ingress proxy when authentication arrives (P0.4), so client IPs in audit records are real |
+| DB-07 | **Decided 2026-12-18 (PD-04), implemented in P0.4** (§5.9). Original item: `ip` is the direct peer address because the API does not trust proxy headers (`trustProxy: false`). Behind Caddy it is the proxy's address. Proposed: trust exactly the Compose/ingress proxy when authentication arrives (P0.4), so client IPs in audit records are real |
+| DB-09 | `iam.memberships.privileged` is an interim marker for MFA enforcement (IAM-06). It is replaced by role assignments in P0.5 |
+| DB-10 | The global `iam` tables have no row-level policy; the runtime role can read all identities and sessions. Access is confined to `AuthService`. Proposed: keep for the MVP, review with P0.5 |
+| DB-11 | Expired and revoked sessions, rotated refresh digests and used recovery codes are kept. Cleanup schedule belongs to P4.5 with the job cleanup (DB-08) |
+| DB-12 | `audit.security_events` has no read path; the audit UI (P0.5) and the platform audit trail (PD-03) decide who may read it. Retention follows PD-02 |
+| DB-13 | Host clients on Docker Desktop are recorded with the `edge` gateway address (§5.9). A production ingress must be declared as trusted in Caddy |
 | DB-08 | Completed jobs are deleted by Graphile Worker; permanently failed jobs remain in `graphile_worker._private_jobs` until cleaned. A cleanup schedule (Graphile `cleanup` tasks) and an operator view belong to P4.5 operations |
 
 ## 12. Change log
@@ -375,4 +512,5 @@ pino censors credential-named keys at the top level and one level down, `Authori
 | Version | Date | Summary |
 |---|---|---|
 | 0.1 | 2026-12-18 | First slice for P0.2 (PO instruction "P0.2 Database & Multi-Tenant Foundation"): conventions, tenant-owned table pattern, tenant context, roles, migrations, `tenancy.tenants`, `kernel.idempotency_records` |
+| 0.3 | 2026-12-18 | P0.3 slice approved (PO). P0.4 slice (PO instruction "Proceed with P0.4"): identity context (§4.4), `verified-membership` source (§4.2), `iam` tables (§5.6–5.8), `audit.security_events` and trusted proxy IP (§5.9, PD-04), migration 0005, P0.4 verification (§8), security-event policy (§10.4), open items DB-09…DB-13, DB-02 status. DB-05…DB-07 recorded as decided (PD-01…PD-04) |
 | 0.2 | 2026-12-18 | P0.2 slice approved by the PO. P0.3 slice (PO instruction "P0.2 Formal Approval & Start P0.3"): `audit.audit_events` (§5.4), the Graphile Worker job schema and its privileges (§5.5), the classification catalog and audit allow-lists (§10), the runtime-role name rule (§6.3), P0.3 verification (§8), open items DB-05…DB-08. Former §10–§11 renumbered §11–§12 |
