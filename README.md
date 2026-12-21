@@ -152,4 +152,4 @@ Monochrome only: `#FFFFFF`, `#000000` and neutral opacity of them. The default T
 
 ## Git
 
-The primary branch is `main`. Commits are made after verified work. History is never force-pushed. `origin` is `https://github.com/leoncas22/ERP`; pushes are fast-forward only.
+The primary branch is `main`. Commits are made after verified work. History is not force-pushed, with one exception: on 2026-12-21 the owner rewrote `main` once to remove a commit-message trailer (code unchanged; old-to-new hashes in [docs/phase-reports/commit-hash-map.md](docs/phase-reports/commit-hash-map.md)). `origin` is `https://github.com/leoncas22/ERP`; pushes are fast-forward only, apart from that one force-push.
