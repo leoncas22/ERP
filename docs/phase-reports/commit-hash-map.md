@@ -13,8 +13,8 @@ reports still quote the **old** hashes as they were when written. All GitHub
 Actions runs cited in those reports ran on the old hashes. Use this table to
 find the matching commit in the current history.
 
-The old history is kept in a local Git bundle (`ERP-backup.bundle`, outside
-the repository) and under `refs/original/refs/heads/main` in the local clone.
+The old history is kept under `refs/original/refs/heads/main` in the owner's
+local clone only; it is not on GitHub.
 
 | # | Old hash | New hash | Subject |
 |---|---|---|---|
