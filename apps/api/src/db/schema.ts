@@ -165,21 +165,71 @@ interface OrgUnitColumns {
   updated_at: Generated<Date>;
 }
 
-export type CompaniesTable = OrgUnitColumns;
+type Nullable<T> = ColumnType<T | null, T | null | undefined, T | null>;
+
+export type SupportedTimezone = 'Asia/Jakarta' | 'Asia/Makassar' | 'Asia/Jayapura';
+export type CompanyLocale = 'id-ID' | 'en-US';
+
+/** Company with its settings (09 §5.10, §5.12). Identifiers are stored digits-only. */
+export interface CompaniesTable extends OrgUnitColumns {
+  legal_name: Nullable<string>;
+  npwp: Nullable<string>;
+  legacy_npwp: Nullable<string>;
+  pkp: Generated<boolean>;
+  /** `date`: read back as `YYYY-MM-DD` (src/db.ts). */
+  pkp_effective_date: Nullable<string>;
+  nib: Nullable<string>;
+  base_currency: Generated<string>;
+  locale: Generated<CompanyLocale>;
+  timezone: Generated<SupportedTimezone>;
+  fiscal_year_start_month: Generated<number>;
+  bu_mandatory: Generated<boolean>;
+  first_posted_at: ColumnType<Date | null, never, never>;
+  version: Generated<number>;
+}
 
 export interface BranchesTable extends OrgUnitColumns {
   company_id: string;
   is_head_office: Generated<boolean>;
+  timezone_override: Nullable<SupportedTimezone>;
+  tax_location_id: Nullable<string>;
+  version: Generated<number>;
 }
 
 export interface BusinessUnitsTable extends OrgUnitColumns {
   company_id: string;
+  version: Generated<number>;
 }
 
 export interface WarehousesTable extends OrgUnitColumns {
   company_id: string;
   branch_id: string;
   sellable: Generated<boolean>;
+  version: Generated<number>;
+}
+
+export interface TaxBusinessLocationsTable extends OrgUnitColumns {
+  company_id: string;
+  nitku: string;
+  is_head_office: Generated<boolean>;
+  version: Generated<number>;
+}
+
+export interface NumberingSettingsTable {
+  tenant_id: Generated<string>;
+  company_id: string;
+  branch_segment: Generated<boolean>;
+  version: Generated<number>;
+  created_at: Generated<Date>;
+  updated_at: Generated<Date>;
+}
+
+export interface DocumentPrefixesTable {
+  tenant_id: Generated<string>;
+  company_id: string;
+  document_type: string;
+  prefix: string;
+  updated_at: Generated<Date>;
 }
 
 export type RoleCode = 'TO' | 'TA' | 'CM' | 'PUR' | 'WH' | 'SAL' | 'FIN' | 'AUD' | 'AUDX';
@@ -213,5 +263,8 @@ export interface Database {
   'tenancy.branches': BranchesTable;
   'tenancy.business_units': BusinessUnitsTable;
   'tenancy.warehouses': WarehousesTable;
+  'tenancy.tax_business_locations': TaxBusinessLocationsTable;
+  'tenancy.numbering_settings': NumberingSettingsTable;
+  'tenancy.document_prefixes': DocumentPrefixesTable;
   'iam.role_assignments': RoleAssignmentsTable;
 }

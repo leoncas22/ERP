@@ -17,6 +17,19 @@ export interface CreateDbOptions {
   maxConnections?: number;
 }
 
+/**
+ * Business dates (`date` columns) stay `YYYY-MM-DD` strings (ADR-011, 10 §1). The default
+ * parser would turn them into a Date at local midnight, which shifts with the server timezone.
+ */
+const DATE_OID = 1082;
+const keepText = (value: string): string => value;
+const typeParsers = {
+  getTypeParser: (oid: number, format?: 'text' | 'binary'): unknown =>
+    oid === DATE_OID && format !== 'binary'
+      ? keepText
+      : (pg.types.getTypeParser as (o: number, f?: string) => unknown)(oid, format),
+};
+
 /** A node-postgres pool with the project defaults (also handed to Graphile Worker). */
 export function createPgPool(databaseUrl: string, opts: CreateDbOptions = {}): pg.Pool {
   const pool = new pg.Pool({
@@ -25,6 +38,7 @@ export function createPgPool(databaseUrl: string, opts: CreateDbOptions = {}): p
     connectionTimeoutMillis: 5000,
     idleTimeoutMillis: 30000,
     application_name: opts.applicationName ?? 'stockwise-api',
+    types: typeParsers,
   });
   pool.on('error', (error) => opts.onIdleClientError?.(error));
   // A connection can also fail while checked out between queries; without a listener that

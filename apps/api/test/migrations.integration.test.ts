@@ -32,6 +32,7 @@ const EXPECTED = [
   '0004_audit_events',
   '0005_iam_authentication',
   '0006_rbac_and_organization_units',
+  '0007_organization_management',
 ];
 
 describe.skipIf(!it_db)('migrations (real PostgreSQL, app_owner role)', () => {
@@ -355,8 +356,93 @@ describe.skipIf(!it_db)('migrations (real PostgreSQL, app_owner role)', () => {
     expect(await forced(owner, 'iam.memberships')).toBe(true);
 
     // The real migration then applies.
-    expect(await migrateToLatest(owner)).toEqual(['0006_rbac_and_organization_units']);
+    expect(await migrateToLatest(owner)).toEqual([
+      '0006_rbac_and_organization_units',
+      '0007_organization_management',
+    ]);
     expect(await forced(owner, 'iam.memberships')).toBe(true);
+  });
+
+  it('0007 gives existing companies the SD-04 numbering defaults and locks the base currency after posting', async () => {
+    const { owner, adminUrl, runtime, tenants } = await databaseAt0005('numbering');
+    await migrateUpTo(owner, '0006_rbac_and_organization_units');
+    const companies: string[] = [];
+    for (const [tenant, code] of [
+      [tenants[0]!, 'MIG-ONE'],
+      [tenants[0]!, 'MIG-TWO'],
+      [tenants[1]!, 'MIG-ONE'],
+    ] as const) {
+      const id = await withTenantTransaction(
+        runtime,
+        establishTenantContext(tenant, 'internal-harness'),
+        async (tx) => {
+          const r = await sql<{ id: string }>`
+            insert into tenancy.companies (code, name) values (${code}, ${code}) returning id`.execute(
+            tx,
+          );
+          return r.rows[0]!.id;
+        },
+      );
+      companies.push(id);
+    }
+    await migrateToLatest(owner);
+
+    expect(await forced(owner, 'tenancy.companies')).toBe(true);
+    expect(await forced(owner, 'tenancy.numbering_settings')).toBe(true);
+    expect(await forced(owner, 'tenancy.document_prefixes')).toBe(true);
+    expect(await forced(owner, 'tenancy.tax_business_locations')).toBe(true);
+
+    const admin = createDb(adminUrl, { maxConnections: 1 });
+    open.push(admin);
+    const settings = await sql<{ company_id: string; prefixes: number; po: string }>`
+      select s.company_id, count(p.*)::int as prefixes,
+             max(p.prefix) filter (where p.document_type = 'PURCHASE_ORDER') as po
+      from tenancy.numbering_settings s
+      join tenancy.document_prefixes p using (tenant_id, company_id)
+      group by s.company_id`.execute(admin);
+    expect(settings.rows.map((r) => r.company_id).sort()).toEqual([...companies].sort());
+    expect(settings.rows.every((r) => r.prefixes === 22 && r.po === 'PO')).toBe(true);
+    const defaults = await sql<{ base_currency: string; locale: string; timezone: string }>`
+      select distinct base_currency, locale, timezone from tenancy.companies`.execute(admin);
+    expect(defaults.rows).toEqual([
+      { base_currency: 'IDR', locale: 'id-ID', timezone: 'Asia/Jakarta' },
+    ]);
+
+    // D-03: once posted, the database itself refuses a base currency change.
+    await sql`update tenancy.companies set first_posted_at = now() where id = ${companies[0]!}`.execute(
+      admin,
+    );
+    const locked = await pgFailure(
+      withTenantTransaction(
+        runtime,
+        establishTenantContext(tenants[0]!, 'internal-harness'),
+        (tx) =>
+          sql`update tenancy.companies set base_currency = 'USD' where id = ${companies[0]!}`.execute(
+            tx,
+          ),
+      ),
+    );
+    expect(locked.message).toMatch(/base currency is locked/);
+    await withTenantTransaction(
+      runtime,
+      establishTenantContext(tenants[0]!, 'internal-harness'),
+      (tx) =>
+        sql`update tenancy.companies set base_currency = 'USD' where id = ${companies[1]!}`.execute(
+          tx,
+        ),
+    );
+    // The posting marker is not the runtime's to set.
+    const marker = await pgFailure(
+      withTenantTransaction(
+        runtime,
+        establishTenantContext(tenants[0]!, 'internal-harness'),
+        (tx) =>
+          sql`update tenancy.companies set first_posted_at = null where id = ${companies[0]!}`.execute(
+            tx,
+          ),
+      ),
+    );
+    expect(marker.code).toBe(SQLSTATE.insufficientPrivilege);
   });
 
   it('the bootstrap creates the three roles with no elevated attributes', async () => {
