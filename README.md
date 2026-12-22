@@ -2,7 +2,7 @@
 
 Multi-tenant, multi-company enterprise business management for Indonesia: inventory, procure-to-pay and order-to-cash. This is a **portfolio reference implementation** that demonstrates enterprise patterns. It is **not certified tax-compliance software**.
 
-> **Status: P0.4 (Authentication, sessions and MFA)**, reported and awaiting Product Owner review. P0.1 (repository, tooling, app shell), P0.2 (database roles, migrations, tenant context, row-level security) and P0.3 (API runtime, localization, jobs, audit writer) are complete and approved.
+> **Status: P0.1–P0.4 complete and approved** (repository and app shell; database roles, migrations, tenant context and row-level security; API runtime, localization, jobs and audit writer; authentication, sessions and MFA). **P0.5 (RBAC, organization management, audit UI)** is in planning: [P0.5 plan](docs/phase-reports/P0.5-plan.md), awaiting Product Owner approval before any code.
 > P0.4 adds sign-in with server-side sessions, TOTP two-step verification with recovery codes, tenant selection, CSRF protection, login rate limiting, a security audit trail and trusted-proxy client IPs ([docs/phase-reports/P0.4-report.md](docs/phase-reports/P0.4-report.md)). There are still no roles beyond an interim "privileged" flag, no organization management and no business transactions. Each phase starts only after explicit Product Owner approval. See [docs/delivery-phase-strategy.md](docs/delivery-phase-strategy.md).
 
 ## Stack

@@ -3,12 +3,12 @@
 | Field | Value |
 |---|---|
 | Document | Delivery Phase Strategy (planning and implementation governance) |
-| Version | 1.6. The baseline (v1.1) was APPROVED by the Product Owner on 2026-12-17, with the decisions in §8.1 and §8.2. v1.4 applies the PO-approved P0.2/P0.3 swap (2026-12-18) and the approved data-protection policy for the core audit writer (§2.4). The PRD version is unchanged: resequencing is not a scope change (DC-08). v1.5 records P0.3 COMPLETE and the PO decisions from the P0.3 review (§8.3). v1.6 records P0.4 as implemented and reported, with the P0.4 values proposed for approval (§2.4) |
-| Date | 2026-12-18 |
+| Version | 1.7. The baseline (v1.1) was APPROVED by the Product Owner on 2026-12-17, with the decisions in §8.1 and §8.2. v1.4 applies the PO-approved P0.2/P0.3 swap (2026-12-18) and the approved data-protection policy for the core audit writer (§2.4). The PRD version is unchanged: resequencing is not a scope change (DC-08). v1.5 records P0.3 COMPLETE and the PO decisions from the P0.3 review (§8.3). v1.6 records P0.4 as implemented and reported, with the P0.4 values proposed for approval (§2.4). v1.7 records P0.4 COMPLETE, the approval of the P0.4 values (§2.4, gate E-4 met for P0.4) and the other PO decisions from the P0.4 review (§8.4) |
+| Date | 2026-12-22 |
 | Source | Product Owner direction of 2026-12-16 ("strict Phase-by-Phase Development Strategy"). Refines [PRD §17 Release Phasing](02-prd.md#17-release-phasing-retained-detailed-in-deliverable-12) |
 | Baseline | [PRD v1.2](02-prd.md) · [08 System Architecture (proposed)](08-system-architecture.md) · [Traceability matrix](traceability-matrix.md) |
 | Detailed phase map | **Reserved for Deliverable 12** (Implementation Roadmap). This document fixes the phase structure, gates and protocol; 12 fixes the per-subphase requirement allocation, acceptance criteria and estimates |
-| Status of work | **P0.1 COMPLETE** and **P0.2 COMPLETE** (PO approvals of 2026-12-18; [P0.1 report](phase-reports/P0.1-report.md), [P0.2 report](phase-reports/P0.2-report.md)). **P0.3 COMPLETE** (PO approval of 2026-12-18; [P0.3 report](phase-reports/P0.3-report.md)). **P0.4 Authentication, Sessions & MFA is implemented and reported, awaiting PO review** ([P0.4 report](phase-reports/P0.4-report.md)). P0.5 needs explicit PO approval |
+| Status of work | **P0.1 COMPLETE** and **P0.2 COMPLETE** (PO approvals of 2026-12-18; [P0.1 report](phase-reports/P0.1-report.md), [P0.2 report](phase-reports/P0.2-report.md)). **P0.3 COMPLETE** (PO approval of 2026-12-18; [P0.3 report](phase-reports/P0.3-report.md)). **P0.4 COMPLETE** (PO approval of 2026-12-22; [P0.4 report](phase-reports/P0.4-report.md)). **P0.5 is authorized up to the plan only** ([P0.5 plan](phase-reports/P0.5-plan.md)); coding needs PO approval of that plan |
 
 ---
 
@@ -96,9 +96,9 @@ These values are needed to build and test P0.1–P0.5. All other Deliverable 11 
 
 The catalog and allow-lists are in [09 §10](09-database-design.md).
 
-**P0.4 values: PROPOSED, awaiting PO approval (gate E-4).** P0.4 was built on the PO's instruction of 2026-12-18 (E-7) with the values below. They are kept in one place in code (`apps/api/src/iam/policy.ts`, `password.ts`, `totp.ts`), so a changed value is one edit plus its tests. Details: [ADR-006 implementation notes](architecture-decisions/ADR-006-authentication-and-sessions.md#implementation-notes-p04-2026-12-18).
+**P0.4 values: APPROVED by the PO on 2026-12-22 as proposed (PD-07). Gate E-4 is met for P0.4.** P0.4 was built on the PO's instruction of 2026-12-18 (E-7) with the values below. They are kept in one place in code (`apps/api/src/iam/policy.ts`, `password.ts`, `totp.ts`), so a changed value is one edit plus its tests. Details: [ADR-006 implementation notes](architecture-decisions/ADR-006-authentication-and-sessions.md#implementation-notes-p04-2026-12-18).
 
-| Area | Proposed value |
+| Area | Approved value |
 |---|---|
 | Access token | 10 minutes |
 | Idle timeout (refresh expiry) | 30 minutes |
@@ -116,7 +116,7 @@ The catalog and allow-lists are in [09 §10](09-database-design.md).
 | Session invalidation | As ADR-006 implementation notes |
 | Authentication audit | 11 security event actions in `audit.security_events` ([09 §5.9](09-database-design.md)) |
 
-Still open from this area: breached-password corpus source and update cadence; invitation, password-reset and MFA-reset lifetimes and their rate limits (not built until those flows exist).
+Still open from this area (PD-08): breached-password corpus source and update cadence (P0.4 L-4); invitation, password-reset and MFA-reset lifetimes and their rate limits. The P0.5 plan proposes values for them; they are **not approved** until the PO says so.
 
 ---
 
@@ -131,8 +131,8 @@ The subphases below are the PO's breakdown. **Exit evidence** combines the PO's 
 | P0.1 | Repository, tooling & application shell (development environment and CI) | COMPLETE (2026-12-18) |
 | P0.2 | Database & multi-tenant isolation (roles, migrations, tenant context, RLS) | COMPLETE (2026-12-18) |
 | P0.3 | Application runtime & core audit foundation (API runtime, EN/ID localization, company-timezone clock, job runtime, core audit writer) | COMPLETE (2026-12-18) |
-| P0.4 | Authentication, sessions & MFA | Implemented and reported 2026-12-18; awaiting PO review |
-| P0.5 | RBAC, organization management & audit UI | Not started |
+| P0.4 | Authentication, sessions & MFA | COMPLETE (2026-12-22) |
+| P0.5 | RBAC, organization management & audit UI | Planning authorized 2026-12-22 ([plan](phase-reports/P0.5-plan.md)); coding not authorized |
 
 **Note N-1 (2026-12-18). Resolved: the PO approved the swap on 2026-12-18; the table above shows the approved sequence.** Original note, kept for the record: The PO instruction of 2026-12-18 authorized "P0.2 — Database & Multi-Tenant Foundation". In the table above that content is **P0.3**, and P0.2 is the frontend and backend application foundations. The work was executed as instructed and is reported as P0.2. Proposed resolution: **swap the two rows**:
 - P0.2 = database connection, tenant context and tenant isolation (done; [09 v0.1](09-database-design.md)).
@@ -413,6 +413,19 @@ These decisions resolve the open items of the [P0.3 report](phase-reports/P0.3-r
 | PD-04 | **Trusted proxy IP** (proposal of 09 DB-07 approved): only explicitly configured proxies are trusted; the edge proxy overwrites or strips client-supplied forwarding headers; the API never records a spoofed client address as trusted audit metadata | Implemented in P0.4 |
 | PD-05 | The **shared Graphile Worker queue is approved for the MVP** (P0.3 L-4), on three conditions: minimal identifier-only payloads, tenant revalidation at execution, tenant-scoped execution | Every job type from now on |
 
+### 8.4 PO decisions from the P0.4 review (2026-12-22)
+
+Recorded as given. They resolve [P0.4 report](phase-reports/P0.4-report.md) §8 L-1 and set the scope of the next step.
+
+| ID | Decision | Applies to |
+|---|---|---|
+| PD-06 | **P0.4 is approved and COMPLETE** | P0.4 |
+| PD-07 | The **P0.4 values in §2.4 are approved as proposed**. Gate E-4 is met for P0.4 | P0.4 (L-1) |
+| PD-08 | **Still open:** the breached-password corpus source and its update schedule (P0.4 L-4); the lifetimes and rate limits of invitations, password reset and MFA reset. The P0.5 plan proposes values; they are not treated as approved | P0.5 plan, Deliverable 11 |
+| PD-09 | **P0.5 is authorized up to the plan only.** Coding P0.5 needs PO approval of the plan | P0.5 |
+
+Finding during the start-of-step check (2026-12-22): `npm run verify` without a database (`TEST_DATABASE_URL` unset) had failed since P0.2, because the migrations suite opened its admin connection in the `describe` body, which Vitest runs even for a skipped suite. Every recorded verify run used a database, so earlier evidence is unaffected. Fixed with the PO's permission in `f36febe` (test file only); verify now passes both without a database and with `REQUIRE_DB_TESTS=1`.
+
 ---
 
 ## 9. What Deliverable 12 will add
@@ -432,6 +445,7 @@ These decisions resolve the open items of the [P0.3 report](phase-reports/P0.3-r
 
 | Version | Date | Summary |
 |---|---|---|
+| 1.7 | 2026-12-22 | PO approvals: P0.4 COMPLETE; §2.4 P0.4 values approved (E-4 met for P0.4); PO decisions PD-06…PD-09 (§8.4); P0.5 authorized up to the plan only. Records the no-database verify finding and its fix. Phase order, earlier decisions and the PRD unchanged |
 | 1.6 | 2026-12-18 | Status: P0.4 implemented and reported, awaiting PO review. §2.4: P0.4 values listed as proposed for approval. No baseline change |
 | 1.5 | 2026-12-18 | PO approvals: P0.3 COMPLETE; P0.3 review decisions PD-01…PD-05 (§8.3). P0.4 authorized. Phase order and earlier decisions unchanged; PRD unchanged |
 | 1.4 | 2026-12-18 | PO approvals: P0.2 COMPLETE; P0.2/P0.3 swap (note N-1 resolved); data-protection policy for the core audit writer (§2.4). P0.3 authorized. PRD unchanged |
