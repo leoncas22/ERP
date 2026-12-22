@@ -100,7 +100,7 @@ Response `200`:
 ```
 
 - `scope` lists only the ids its level uses (`T` none; `C` company; `B` company and branch; `W` all three).
-- `permissions` is the union over assignments (AZ-03), one entry per permission code held, sorted by code. `tenantWide: true` means a `T` assignment grants it, and the id lists are then empty.
+- `permissions` is the union over assignments (AZ-03), one entry per permission code held, sorted by code (code-point order, the same on every server locale). `assignments` are ordered by role (05 §2 order), then broadest scope first. `tenantWide: true` means a `T` assignment grants it, and the id lists are then empty.
 - Grants that 05 marks **A** (usable only where the approval matrix assigns the role) are listed with `"approvalMatrixOnly": true`. Grants marked **○** (support session only) are never listed for tenant members.
 - A membership without roles gets `assignments: []` and `permissions: []`.
 
@@ -184,11 +184,11 @@ Response of `GET /api/v1/org/units`, `200`:
 ```
 
 - `access` is `scoped` when an assignment covers the unit, and `reference` when it is shown only as an ancestor. A `reference` unit carries no `address`, and its single-unit read answers `404 NOT_FOUND`.
-- Order: by `code` at each level. The tree is not paginated in P0.5a. Pagination arrives with the P0.5b management lists, if they need it.
+- Order: by `code` at each level (code-point order). The tree is not paginated in P0.5a. Pagination arrives with the P0.5b management lists, if they need it.
 
 Single-unit responses: the unit's own fields (`id`, `code`, `name`, `status`, `address`, `createdAt`, `updatedAt`, and `companyId`, `branchId`, `isHeadOffice`, `sellable` where they apply).
 
-**Denied id-addressed reads (API-02).** A `404` on a single-unit read is recorded in `audit.security_events` as `authz.target_not_found`. The record holds the actor, the session's tenant, the target type and the requested id, and nothing else. This is how BT-01's "audit records the attempt" is met for P0 resources. Cross-tenant and non-existent ids are indistinguishable by design (RLS), so both are recorded.
+**Denied id-addressed reads (API-02).** A `404` on a single-unit read is recorded in `audit.security_events` as `authz.target_not_found`. The record holds the actor, the session's tenant, the target type (`tenancy.company`, `tenancy.branch` or `tenancy.warehouse`) and the requested id, and nothing else. A malformed id answers `400 REQUEST_ERROR` and is not recorded. This is how BT-01's "audit records the attempt" is met for P0 resources. Cross-tenant and non-existent ids are indistinguishable by design (RLS), so both are recorded.
 
 ### 3.4 Error codes in this slice
 
@@ -248,4 +248,5 @@ All approved by the PO on 2026-12-22 (API-05 with the EN names for the EN locale
 
 | Version | Date | Summary |
 |---|---|---|
+| 0.1.1 | 2026-12-22 | P0.5a implemented: ordering of `assignments`, permission codes and units made explicit; denied-read target types and the malformed-id case stated |
 | 0.1 | 2026-12-22 | First version (PO decision Q-02): conventions as built in P0.3–P0.4, authorization conventions, proposed conventions for later slices, the as-built endpoint index, and the P0.5a slice (`/me/permissions`, `/roles`, organization-unit reads). Decisions API-01…API-05, approved by the PO the same day |

@@ -52,7 +52,7 @@ Then open <http://localhost:8080>. You see the sign-in screen. Accounts are crea
 npm run dev:seed -w apps/api
 ```
 
-This creates two tenants (`DEMO`, `DEMO-2`) and two accounts that sign in with `SEED_PASSWORD`: `owner@demo.stockwise.test` (privileged in `DEMO`: must set up two-step verification at first sign-in) and `staff@demo.stockwise.test` (member of both tenants: chooses one after sign-in). The seed refuses to run when `NODE_ENV=production`.
+This creates two tenants (`DEMO`, `DEMO-2`), each with a company, its Head Office branch and warehouses, and three accounts that sign in with `SEED_PASSWORD`: `owner@demo.stockwise.test` (Tenant Owner of `DEMO`) and `owner2@demo.stockwise.test` (Tenant Owner of `DEMO-2`), who must set up two-step verification at first sign-in, and `staff@demo.stockwise.test` (Warehouse Staff at `WH-JKT` in `DEMO`, Sales Staff for company `CVCS` in `DEMO-2`: chooses a tenant after sign-in). The **Organization** page shows each account's roles and the units they can see. Running the seed again changes nothing. The seed refuses to run when `NODE_ENV=production`.
 
 - API through the web container: `http://localhost:8080/api/v1/health`, `http://localhost:8080/api/v1/ready`
 - PostgreSQL is published on `127.0.0.1:${POSTGRES_HOST_PORT:-5432}` for local tools only.
@@ -101,7 +101,7 @@ Details: [ADR-006](docs/architecture-decisions/ADR-006-authentication-and-sessio
 
 - Passwords: argon2id (64 MiB, 3 iterations, 4 lanes), 15–128 characters, no composition rules, screened against a small offline blocklist. Sign-in errors never say whether the account exists.
 - Sessions are server-side. The browser holds two opaque tokens in `HttpOnly`, `Secure`, `SameSite=Strict`, host-only cookies; the database stores only their SHA-256 digests. Access 10 min, idle 30 min, absolute 12 h; refresh tokens rotate, and reuse of an old one revokes the session.
-- Two-step verification: TOTP (any authenticator app) with 10 single-use recovery codes. It is mandatory for privileged memberships. TOTP secrets are encrypted with AES-256-GCM using keys from `MFA_ENCRYPTION_KEYS` (never stored in the database).
+- Two-step verification: TOTP (any authenticator app) with 10 single-use recovery codes. It is mandatory for Tenant Owners and Tenant Administrators. TOTP secrets are encrypted with AES-256-GCM using keys from `MFA_ENCRYPTION_KEYS` (never stored in the database).
 - The tenant is chosen after sign-in and stored on the session; every tenant request re-checks the membership. The browser never supplies a trusted tenant id.
 - State-changing requests need an allowed `Origin` (`APP_ORIGINS`) and the `X-Stockwise-Request` header; no CORS is granted.
 - Repeated failures are rate limited per account, account+IP and IP (429 with `Retry-After`).

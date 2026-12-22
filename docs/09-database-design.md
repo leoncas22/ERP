@@ -17,7 +17,7 @@ This document fixes how STOCKWISE stores data so that tenant isolation is enforc
 
 **In this version:** conventions; the tenant-owned table pattern; roles and grants; migrations; tenant context and RLS; three application tables (`tenancy.tenants`, `kernel.idempotency_records`, `audit.audit_events`); the Graphile Worker job schema; the classification catalog.
 
-**Since then:** identities, sessions and memberships (P0.4, §5.6–5.9); organization units and role assignments (P0.5a, proposed, §5.10–5.11).
+**Since then:** identities, sessions and memberships (P0.4, §5.6–5.9); organization units and role assignments (P0.5a, §5.10–5.11).
 
 **Not in this version** (added by their phases): Tax Business Locations, company settings, invitations, platform tables, support sessions and the audit read path (P0.5b–i); master data, ledger, documents (P1–P3); reporting views (P4). §9 lists the planned schemas.
 
@@ -415,7 +415,7 @@ Requirement: FR-IAM-03 (data), FR-IAM-04, FR-IAM-06, AZ-02, AZ-03, AZ-10, 05 §2
 An assignment is **immutable**: a change is a removal plus a new assignment, each audited. The runtime role gets no UPDATE.
 
 RLS: enabled and forced.
-- `role_assignments_select`: with a tenant context, `tenant_id = kernel.current_tenant_id()`. Otherwise (identity context, §4.4) the row is visible only if its membership belongs to `iam.current_identity_id()`, checked with `exists` on `iam.memberships`, itself under its own policy. This is what the MFA requirement needs before a tenant is selected.
+- `role_assignments_select`: with a tenant context, `tenant_id = kernel.current_tenant_id()`. Otherwise (identity context, §4.4) the row is visible only if its membership belongs to `iam.current_identity_id()`, checked by `iam.is_own_membership(tenant_id, membership_id)`: `exists` on `iam.memberships`, itself under its own policy. This is what the MFA requirement needs before a tenant is selected. The check is a PL/pgSQL function on purpose. Written inline, the planner pre-evaluates `iam.current_identity_id()` while estimating the subquery and raises in tenant context, even though the CASE never reaches that branch (found by the P0.5a integration tests).
 - `role_assignments_insert`: tenant context only, as T-5.
 
 Grants in P0.5a: `app_runtime` SELECT, INSERT. DELETE is added with the role-administration commands in P0.5c.
@@ -429,7 +429,7 @@ Grants in P0.5a: `app_runtime` SELECT, INSERT. DELETE is added with the role-adm
 2. Create `iam.role_assignments` with its constraints, **without** enabling RLS yet.
 3. `alter table iam.memberships no force row level security`, so that the owner can read the existing rows (DB-16).
 4. Insert one assignment `(role_code 'TO', scope_level 'T', created_by null)` for **every** membership with `privileged = true`, active or disabled.
-5. Write one audit record per backfilled assignment (DB-19): actor `service` / `system:migration`, action `iam.role_assignment.created`, target `iam.role_assignment` and its id, the assignment's fields as `{ "before": null, "after": … }`, metadata `reason: "privileged_backfill"`, correlation id `migration-0006`. For this, FORCE is switched off on `audit.audit_events` in the same way and switched on again at once. The append-only triggers stay active.
+5. Write one audit record per backfilled assignment (DB-19): actor `service` / `system:migration`, action `iam.role_assignment.created`, target `iam.role_assignment` and its id, the assignment's fields in the writer's creation form `{ "<field>": { "after": … } }`, metadata `reason: "privileged_backfill"`, correlation id `migration-0006`. For this, FORCE is switched off on `audit.audit_events` in the same way and switched on again at once. The append-only triggers stay active.
 6. `alter table iam.memberships force row level security` again, then enable and force RLS on `iam.role_assignments` and create its policies and grants.
 7. `revoke update (privileged) on iam.memberships from app_runtime`: nothing may set the flag any more (DB-18).
 
@@ -442,13 +442,15 @@ Effects on existing data (only development and QA data exist):
 
 The dev seed is updated to create the TO through role assignments and to give DEMO-2 its own Owner.
 
-**Planned verification (P0.5a):** conformance covers the five new tables. Tests cover:
+**Verification (P0.5a, done; [report](phase-reports/P0.5a-report.md)):** conformance covers the five new tables. Tests cover:
 - the shape and scope-allowed constraints;
 - cross-tenant and cross-company scope references rejected by the composite keys;
 - identity-context visibility of own assignments only;
 - the backfill on a database migrated stepwise from 0005 with privileged and non-privileged memberships;
 - runtime cannot UPDATE `privileged` or any assignment;
-- the P0.4 MFA tests unchanged.
+- the P0.4 MFA tests unchanged;
+- DB-16: FORCE on again for `iam.memberships`, `audit.audit_events` and `iam.role_assignments` after 0006; a failing step rolls back all of 0006 (FORCE still on, no new tables, no audit rows, runtime grant on `privileged` intact);
+- one Head Office per company, codes unique within their parent, audit records for every unit and assignment created.
 
 ## 6. Roles and privileges
 
@@ -626,6 +628,7 @@ pino censors credential-named keys at the top level and one level down, `Authori
 
 | Version | Date | Summary |
 |---|---|---|
+| 0.4.1 | 2026-12-22 | P0.5a implemented: §5.11 identity branch moved into `iam.is_own_membership()` (planner pre-evaluation, see §5.11); backfill audit change format matches the writer; P0.5a verification recorded |
 | 0.4 | 2026-12-22 | P0.4 slice approved (Q-01). P0.5a slice proposed: organization units (§5.10), `iam.role_assignments` and the backfill of `privileged` to TO (§5.11, Q-06), identity-context policy (§4.4), migration 0006 (§7), entity policies (§10.4), planned extensions (§9). DB-02 and DB-10 decided (Q-11); DB-09 updated; decisions DB-14…DB-19 for the PO. Approved 2026-12-22 with those decisions (DB-19: audit records with actor `system:migration`) |
 | 0.1 | 2026-12-18 | First slice for P0.2 (PO instruction "P0.2 Database & Multi-Tenant Foundation"): conventions, tenant-owned table pattern, tenant context, roles, migrations, `tenancy.tenants`, `kernel.idempotency_records` |
 | 0.3 | 2026-12-18 | P0.3 slice approved (PO). P0.4 slice (PO instruction "Proceed with P0.4"): identity context (§4.4), `verified-membership` source (§4.2), `iam` tables (§5.6–5.8), `audit.security_events` and trusted proxy IP (§5.9, PD-04), migration 0005, P0.4 verification (§8), security-event policy (§10.4), open items DB-09…DB-13, DB-02 status. DB-05…DB-07 recorded as decided (PD-01…PD-04) |
