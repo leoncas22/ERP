@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { type Kysely, sql } from 'kysely';
 import { type Migration, type MigrationProvider, NO_MIGRATIONS } from 'kysely/migration';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDb } from '../src/db.js';
 import { bootstrapDatabase, ROLES, urlForRole } from '../src/db/bootstrap.js';
 import {
@@ -30,7 +30,7 @@ const EXPECTED = [
 
 describe.skipIf(!it_db)('migrations (real PostgreSQL, app_owner role)', () => {
   const cfg = it_db!;
-  const server = createDb(cfg.adminUrl, { applicationName: 'it-migrations-admin' });
+  let server: ReturnType<typeof createDb>;
   const created: string[] = [];
   const open: { destroy(): Promise<void> }[] = [];
 
@@ -59,6 +59,10 @@ describe.skipIf(!it_db)('migrations (real PostgreSQL, app_owner role)', () => {
     );
     return r.rows.map((x) => x.nspname);
   }
+
+  beforeAll(() => {
+    server = createDb(cfg.adminUrl, { applicationName: 'it-migrations-admin' });
+  });
 
   afterAll(async () => {
     await Promise.all(open.map((d) => d.destroy()));
