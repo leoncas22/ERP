@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | Document | API specification: conventions, and the endpoint contracts of each implementation sub-step |
-| Version | 0.1 (conventions as built in P0.3–P0.4; **P0.5a slice proposed, awaiting PO approval**, gate E-3) |
+| Version | 0.1 (conventions as built in P0.3–P0.4; **P0.5a slice approved** on 2026-12-22 with API-01…API-05, [strategy §8.6](delivery-phase-strategy.md)) |
 | Date | 2026-12-22 |
 | Staging | Written **in slices** (DC-14; PO decision Q-02 of 2026-12-22, [strategy §8.5](delivery-phase-strategy.md)). Each sub-step's slice is approved at the start of that sub-step and before its code. The full endpoint catalog for P0.5 is in [P0.5 plan §3.2](phase-reports/P0.5-plan.md) |
 | Baseline | [03 FRS](03-functional-requirements.md) §2 (exception catalog) · [05 role and permission matrix](05-role-permission-matrix.md) · [08](08-system-architecture.md) §6, §12.4 · [ADR-003](architecture-decisions/ADR-003-data-access-and-authorization.md) · [ADR-006](architecture-decisions/ADR-006-authentication-and-sessions.md) · [09](09-database-design.md) |
@@ -35,7 +35,7 @@
 - Permission codes are those of 05 §3. Each endpoint below names the permission it requires. "Membership" means an ACTIVE membership in the session's tenant and no permission code.
 - Responses that describe the caller's permissions are **hints for the UI only**; the server never trusts them back.
 
-### 1.2 Conventions for later slices (proposed here, used from P0.5b; API-03)
+### 1.2 Conventions for later slices (approved, API-03; from P0.5b)
 
 | Topic | Proposal |
 |---|---|
@@ -55,7 +55,7 @@ Documented in the phase reports, which remain the reference for their contracts:
 
 P0.5a changes none of them. The session response is unchanged: it never exposed the `privileged` flag.
 
-## 3. P0.5a slice (proposed)
+## 3. P0.5a slice
 
 Scope: [P0.5 plan §5 P0.5a](phase-reports/P0.5-plan.md); schema [09 §5.10–5.11](09-database-design.md). P0.5a adds **read-only** endpoints. It adds no command, so it needs no CSRF exemption and no idempotency key.
 
@@ -137,7 +137,7 @@ Response `200`:
 
 These reads make the P0 forms of BT-02, BT-03 and BT-04 testable over HTTP (Q-07). P0.5b adds the write commands to the same resources.
 
-**Visibility rule (proposed).** A unit is visible when an assignment of the caller covers it, at any level (05 §1.2). Its **ancestors** are visible as references only (`id`, `code`, `name`), so that a warehouse-scoped user can see which branch and company their warehouse belongs to. Business units are visible to callers whose scope covers their company. No 05 permission is required: 05 has no organization-read permission, and every member needs to see the units they work in.
+**Visibility rule (API-01).** A unit is visible when an assignment of the caller covers it, at any level (05 §1.2). Its **ancestors** are visible as references only (`id`, `code`, `name`), so that a warehouse-scoped user can see which branch and company their warehouse belongs to. Business units are visible to callers whose scope covers their company. No 05 permission is required: 05 has no organization-read permission, and every member needs to see the units they work in.
 
 | Endpoint | Returns | Out of scope or unknown id |
 |---|---|---|
@@ -188,7 +188,7 @@ Response of `GET /api/v1/org/units`, `200`:
 
 Single-unit responses: the unit's own fields (`id`, `code`, `name`, `status`, `address`, `createdAt`, `updatedAt`, and `companyId`, `branchId`, `isHeadOffice`, `sellable` where they apply).
 
-**Denied id-addressed reads (API-02, proposed).** A `404` on a single-unit read is recorded in `audit.security_events` as `authz.target_not_found`. The record holds the actor, the session's tenant, the target type and the requested id, and nothing else. This is how BT-01's "audit records the attempt" is met for P0 resources. Cross-tenant and non-existent ids are indistinguishable by design (RLS), so both are recorded.
+**Denied id-addressed reads (API-02).** A `404` on a single-unit read is recorded in `audit.security_events` as `authz.target_not_found`. The record holds the actor, the session's tenant, the target type and the requested id, and nothing else. This is how BT-01's "audit records the attempt" is met for P0 resources. Cross-tenant and non-existent ids are indistinguishable by design (RLS), so both are recorded.
 
 ### 3.4 Error codes in this slice
 
@@ -197,9 +197,9 @@ No new code. Used: `UNAUTHENTICATED` 401, `MFA_ENROLLMENT_REQUIRED` 403, `TENANT
 ### 3.5 Permission catalog in code (API-04) and role names (API-05)
 
 - **API-04.** The role → permission map is encoded for the **whole** 05 §3 catalog, all modules, with the markers ● (granted), A (approval-matrix-gated; enforced from P1.6) and ○ (support session only; enforced from P0.5g). A table-driven test compares every cell of 05 §4 with the code. Permissions of later modules exist in the map but no endpoint uses them until their phase.
-- **API-05.** Indonesian role names (proposed; the English names are those of 05 §2):
+- **API-05.** Role names in both languages (approved): the EN locale shows the English names of 05 §2, the ID locale the Indonesian names, both from the locale files.
 
-| Code | English | Indonesian (proposed) |
+| Code | English (EN locale) | Indonesian (ID locale) |
 |---|---|---|
 | TO | Tenant Owner | Pemilik Organisasi |
 | TA | Tenant Administrator | Administrator Organisasi |
@@ -232,7 +232,9 @@ No new code. Used: `UNAUTHENTICATED` 401, `MFA_ENROLLMENT_REQUIRED` 403, `TENANT
 - The 05 matrix test (API-04).
 - A route-table test listing the exact routes, as in P0.4.
 
-## 4. Open items for PO decision
+## 4. Decisions
+
+All approved by the PO on 2026-12-22 (API-05 with the EN names for the EN locale).
 
 | ID | Item |
 |---|---|
@@ -246,4 +248,4 @@ No new code. Used: `UNAUTHENTICATED` 401, `MFA_ENROLLMENT_REQUIRED` 403, `TENANT
 
 | Version | Date | Summary |
 |---|---|---|
-| 0.1 | 2026-12-22 | First version (PO decision Q-02): conventions as built in P0.3–P0.4, authorization conventions, proposed conventions for later slices, the as-built endpoint index, and the P0.5a slice (`/me/permissions`, `/roles`, organization-unit reads). Open items API-01…API-05 |
+| 0.1 | 2026-12-22 | First version (PO decision Q-02): conventions as built in P0.3–P0.4, authorization conventions, proposed conventions for later slices, the as-built endpoint index, and the P0.5a slice (`/me/permissions`, `/roles`, organization-unit reads). Decisions API-01…API-05, approved by the PO the same day |

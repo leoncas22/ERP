@@ -3,12 +3,12 @@
 | Field | Value |
 |---|---|
 | Document | Delivery Phase Strategy (planning and implementation governance) |
-| Version | 1.8. The baseline (v1.1) was APPROVED by the Product Owner on 2026-12-17, with the decisions in §8.1 and §8.2. v1.4 applies the PO-approved P0.2/P0.3 swap (2026-12-18) and the approved data-protection policy for the core audit writer (§2.4). The PRD version is unchanged: resequencing is not a scope change (DC-08). v1.5 records P0.3 COMPLETE and the PO decisions from the P0.3 review (§8.3). v1.6 records P0.4 as implemented and reported, with the P0.4 values proposed for approval (§2.4). v1.7 records P0.4 COMPLETE, the approval of the P0.4 values (§2.4, gate E-4 met for P0.4) and the other PO decisions from the P0.4 review (§8.4). v1.8 records the PO approval of the P0.5 plan and the answers to its questions Q-01…Q-15 (§8.5) |
+| Version | 1.9. The baseline (v1.1) was APPROVED by the Product Owner on 2026-12-17, with the decisions in §8.1 and §8.2. v1.4 applies the PO-approved P0.2/P0.3 swap (2026-12-18) and the approved data-protection policy for the core audit writer (§2.4). The PRD version is unchanged: resequencing is not a scope change (DC-08). v1.5 records P0.3 COMPLETE and the PO decisions from the P0.3 review (§8.3). v1.6 records P0.4 as implemented and reported, with the P0.4 values proposed for approval (§2.4). v1.7 records P0.4 COMPLETE, the approval of the P0.4 values (§2.4, gate E-4 met for P0.4) and the other PO decisions from the P0.4 review (§8.4). v1.8 records the PO approval of the P0.5 plan and the answers to its questions Q-01…Q-15 (§8.5). v1.9 records the approval of the P0.5a 09/10 slices, the authorization of P0.5a and the working rule from P0.5b (§8.6–8.7) |
 | Date | 2026-12-22 |
 | Source | Product Owner direction of 2026-12-16 ("strict Phase-by-Phase Development Strategy"). Refines [PRD §17 Release Phasing](02-prd.md#17-release-phasing-retained-detailed-in-deliverable-12) |
 | Baseline | [PRD v1.2](02-prd.md) · [08 System Architecture (proposed)](08-system-architecture.md) · [Traceability matrix](traceability-matrix.md) |
 | Detailed phase map | **Reserved for Deliverable 12** (Implementation Roadmap). This document fixes the phase structure, gates and protocol; 12 fixes the per-subphase requirement allocation, acceptance criteria and estimates |
-| Status of work | **P0.1 COMPLETE** and **P0.2 COMPLETE** (PO approvals of 2026-12-18; [P0.1 report](phase-reports/P0.1-report.md), [P0.2 report](phase-reports/P0.2-report.md)). **P0.3 COMPLETE** (PO approval of 2026-12-18; [P0.3 report](phase-reports/P0.3-report.md)). **P0.4 COMPLETE** (PO approval of 2026-12-22; [P0.4 report](phase-reports/P0.4-report.md)). **P0.5 plan APPROVED** (2026-12-22, §8.5; [P0.5 plan](phase-reports/P0.5-plan.md)). Next: the 09 and 10 slices for P0.5a, which need PO approval before any P0.5a code (gates E-2, E-3) |
+| Status of work | **P0.1 COMPLETE** and **P0.2 COMPLETE** (PO approvals of 2026-12-18; [P0.1 report](phase-reports/P0.1-report.md), [P0.2 report](phase-reports/P0.2-report.md)). **P0.3 COMPLETE** (PO approval of 2026-12-18; [P0.3 report](phase-reports/P0.3-report.md)). **P0.4 COMPLETE** (PO approval of 2026-12-22; [P0.4 report](phase-reports/P0.4-report.md)). **P0.5 plan APPROVED** (2026-12-22, §8.5; [P0.5 plan](phase-reports/P0.5-plan.md)). The P0.5a slices are approved and **P0.5a is authorized** (2026-12-22, §8.6) |
 
 ---
 
@@ -134,7 +134,7 @@ The subphases below are the PO's breakdown. **Exit evidence** combines the PO's 
 | P0.2 | Database & multi-tenant isolation (roles, migrations, tenant context, RLS) | COMPLETE (2026-12-18) |
 | P0.3 | Application runtime & core audit foundation (API runtime, EN/ID localization, company-timezone clock, job runtime, core audit writer) | COMPLETE (2026-12-18) |
 | P0.4 | Authentication, sessions & MFA | COMPLETE (2026-12-22) |
-| P0.5 | RBAC, organization management & audit UI | Plan APPROVED 2026-12-22 ([plan](phase-reports/P0.5-plan.md)); P0.5a waits for approval of its 09 and 10 slices |
+| P0.5 | RBAC, organization management & audit UI | Plan APPROVED 2026-12-22 ([plan](phase-reports/P0.5-plan.md)); P0.5a authorized 2026-12-22 |
 
 **Note N-1 (2026-12-18). Resolved: the PO approved the swap on 2026-12-18; the table above shows the approved sequence.** Original note, kept for the record: The PO instruction of 2026-12-18 authorized "P0.2 — Database & Multi-Tenant Foundation". In the table above that content is **P0.3**, and P0.2 is the frontend and backend application foundations. The work was executed as instructed and is reported as P0.2. Proposed resolution: **swap the two rows**:
 - P0.2 = database connection, tenant context and tenant isolation (done; [09 v0.1](09-database-design.md)).
@@ -452,6 +452,30 @@ The [P0.5 plan](phase-reports/P0.5-plan.md) is **APPROVED** with the answers bel
 
 Effect on §7: FR-ORG-05 and FR-IAM-08 have left the P0.5 row; the approval matrix and limits are now in P1.6 (Q-08).
 
+### 8.6 PO decisions on the P0.5a slices (2026-12-22)
+
+[09 v0.4](09-database-design.md) and [10 v0.1](10-api-specification.md) for P0.5a are **APPROVED**. **P0.5a is authorized (E-7).**
+
+| ID | Decision |
+|---|---|
+| DB-14 | Yes: Tax Business Locations move to P0.5b |
+| DB-15 | Yes, as proposed |
+| DB-16 | Backfill with FORCE RLS switched off temporarily inside the migration transaction. Tests must prove that FORCE RLS on `iam.memberships` is on again after the migration, and that the migration rolls back completely when any step fails |
+| DB-17 | Yes |
+| DB-18 | Yes |
+| DB-19 | Write one audit record per backfilled assignment, actor `system:migration` |
+| API-01 | Yes |
+| API-02 | Yes |
+| API-03 | Yes, from P0.5b |
+| API-04 | Yes |
+| API-05 | Yes, with the English names for the EN locale, as the EN/ID rule requires |
+
+### 8.7 Working rule from P0.5b (PO, 2026-12-22)
+
+- For each sub-step, write its 09/10 slice and implement it **in the same round**. The PO approves the slice together with the report at the end.
+- Stop **before coding** only when the sub-step needs a new security value outside §2.4, changes scope, departs from an ADR, or raises a question whose answer changes the database design. Otherwise take the safest option, record it as a decision in the report, and continue.
+- Update documents only as far as needed. No round that contains only documents.
+
 ---
 
 ## 9. What Deliverable 12 will add
@@ -471,6 +495,7 @@ Effect on §7: FR-ORG-05 and FR-IAM-08 have left the P0.5 row; the approval matr
 
 | Version | Date | Summary |
 |---|---|---|
+| 1.9 | 2026-12-22 | P0.5a slices approved with DB-14…DB-19 and API-01…API-05 (§8.6); P0.5a authorized; working rule from P0.5b (§8.7) |
 | 1.8 | 2026-12-22 | PO approval of the P0.5 plan with answers Q-01…Q-15 (§8.5): 09 P0.4 slice approved, staged 10 slices (E-3), plan as the P0.5 section of 12 (E-5), P0.5 values approved (§2.4), corpus option A with a licence condition, FR-ORG-05/FR-IAM-08 moved to later phases, push after each approved sub-step by the PO |
 | 1.7 | 2026-12-22 | PO approvals: P0.4 COMPLETE; §2.4 P0.4 values approved (E-4 met for P0.4); PO decisions PD-06…PD-09 (§8.4); P0.5 authorized up to the plan only. Records the no-database verify finding and its fix. Phase order, earlier decisions and the PRD unchanged |
 | 1.6 | 2026-12-18 | Status: P0.4 implemented and reported, awaiting PO review. §2.4: P0.4 values listed as proposed for approval. No baseline change |

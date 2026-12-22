@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | Document | Database Design: conventions, tenant isolation, roles, migrations, and the physical model per slice |
-| Version | 0.4 (P0.2 and P0.3 slices **approved** by the PO on 2026-12-18; P0.4 slice **approved** on 2026-12-22, [strategy §8.5](delivery-phase-strategy.md) Q-01; **P0.5a slice proposed, awaiting PO approval** (gate E-2)) |
+| Version | 0.4 (P0.2 and P0.3 slices **approved** by the PO on 2026-12-18; P0.4 slice **approved** on 2026-12-22, [strategy §8.5](delivery-phase-strategy.md) Q-01; **P0.5a slice approved** on 2026-12-22 with decisions DB-14…DB-19, [strategy §8.6](delivery-phase-strategy.md)) |
 | Date | 2026-12-22 |
 | Scope of this version | P0.2 slice: database roles, migration mechanism, tenant context, RLS, tenant registry, idempotency store (§5.1–5.2). P0.3 slice: audit records (§5.4), background-job schema (§5.5), data classification catalog and audit allow-lists (§10). P0.4 slice: identity context (§4.4), identities, memberships and sessions (§5.6), MFA factors and recovery codes (§5.7), rate limits (§5.8), the security audit trail and trusted client IP (§5.9). P0.5a slice (proposed): organization units (§5.10), role assignments and the backfill of `privileged` (§5.11), migration 0006, entity policies (§10.4), decisions DB-14…DB-19 and the decided DB-02/DB-10 (§11). Later slices are added as their phases are authorized |
 | Baseline | [08 System Architecture](08-system-architecture.md) §4.1, §5, §6.1, §9.1, §13.3 · [ADR-002](architecture-decisions/ADR-002-multi-tenant-isolation.md) · [ADR-003](architecture-decisions/ADR-003-data-access-and-authorization.md) · [ADR-009](architecture-decisions/ADR-009-backend-framework-and-data-access.md) · [ADR-011](architecture-decisions/ADR-011-decimal-arithmetic-and-time.md) |
@@ -346,9 +346,9 @@ Success events commit in the same transaction as the change they record. Failure
 | Verified in Docker | A spoofed `X-Forwarded-For`/`Forwarded`/`X-Real-IP` through Caddy, and a direct call to the API from another container with a spoofed header, were both recorded with the real peer address, never the spoofed one (P0.4 report) |
 | Limitation | On Docker Desktop, a browser on the host reaches Caddy through Docker's NAT, so host clients are recorded as the `edge` gateway address (`172.31.250.1`). In a real deployment the ingress in front of Caddy must be added to Caddy's own trusted proxies (DB-13) |
 
-### 5.10 `tenancy` — organization units (P0.5a, proposed)
+### 5.10 `tenancy` — organization units (P0.5a)
 
-Requirement: FR-ORG-02 (structure), FR-ORG-07, BR-TEN-04, BR-TEN-08, BR-TEN-09, DC-05. Migration `0006_rbac_and_organization_units` (proposed). Management commands, company settings, numbering and Tax Business Locations arrive in P0.5b (DB-14 in §11).
+Requirement: FR-ORG-02 (structure), FR-ORG-07, BR-TEN-04, BR-TEN-08, BR-TEN-09, DC-05. Migration `0006_rbac_and_organization_units`. Management commands, company settings, numbering and Tax Business Locations arrive in P0.5b (DB-14 in §11).
 
 All four tables are **tenant-owned** and follow §3 (T-1…T-6). Branches, business units and warehouses are **company-owned** (T-7): they carry `company_id`, and references to them are composite.
 
@@ -391,7 +391,7 @@ Bins, warehouse operational settings and opening stock stay in P1.3 (DC-05).
 
 RLS: enabled and forced on all four tables; the single T-5 policy for `app_runtime`. Grants in P0.5a: `app_runtime` SELECT, INSERT (the organization service creates companies with their Head Office; the dev seed uses the same path). UPDATE grants, column-limited, come with the P0.5b management commands. No DELETE: units are deactivated, never removed.
 
-### 5.11 `iam.role_assignments` (P0.5a, proposed)
+### 5.11 `iam.role_assignments` (P0.5a)
 
 Requirement: FR-IAM-03 (data), FR-IAM-04, FR-IAM-06, AZ-02, AZ-03, AZ-10, 05 §2. Replaces the interim `iam.memberships.privileged` flag (L-2, DB-09). Tenant-owned (§3).
 
@@ -429,10 +429,11 @@ Grants in P0.5a: `app_runtime` SELECT, INSERT. DELETE is added with the role-adm
 2. Create `iam.role_assignments` with its constraints, **without** enabling RLS yet.
 3. `alter table iam.memberships no force row level security`, so that the owner can read the existing rows (DB-16).
 4. Insert one assignment `(role_code 'TO', scope_level 'T', created_by null)` for **every** membership with `privileged = true`, active or disabled.
-5. `alter table iam.memberships force row level security` again, then enable and force RLS on `iam.role_assignments` and create its policies and grants.
-6. `revoke update (privileged) on iam.memberships from app_runtime`: nothing may set the flag any more (DB-18).
+5. Write one audit record per backfilled assignment (DB-19): actor `service` / `system:migration`, action `iam.role_assignment.created`, target `iam.role_assignment` and its id, the assignment's fields as `{ "before": null, "after": … }`, metadata `reason: "privileged_backfill"`, correlation id `migration-0006`. For this, FORCE is switched off on `audit.audit_events` in the same way and switched on again at once. The append-only triggers stay active.
+6. `alter table iam.memberships force row level security` again, then enable and force RLS on `iam.role_assignments` and create its policies and grants.
+7. `revoke update (privileged) on iam.memberships from app_runtime`: nothing may set the flag any more (DB-18).
 
-Because the whole run is one transaction, no other session ever sees `iam.memberships` without FORCE. The conformance test checks FORCE on every tenant table after migration. The column `privileged` stays, read by nothing, and is dropped in the P0.5c contract migration.
+Because the whole run is one transaction, no other session ever sees `iam.memberships` or `audit.audit_events` without FORCE. Required tests (DB-16): FORCE is on again on both tables after the migration, and a failure at any step rolls the whole run back, leaving FORCE on and no partial backfill. The column `privileged` stays, read by nothing, and is dropped in the P0.5c contract migration.
 
 Effects on existing data (only development and QA data exist):
 - every former privileged membership now has a TO assignment, so MFA enforcement is unchanged;
@@ -494,7 +495,7 @@ Migrations so far:
 | `0003_idempotency_records` | `kernel.idempotency_records`, RLS, policy, grants |
 | `0004_audit_events` | Schema `audit`; `audit.audit_events`, indexes, RLS, policies, grants, append-only triggers (P0.3) |
 | `0005_iam_authentication` | Schema `iam`; `iam.current_identity_id()`; identities, memberships (RLS), sessions, rotated refresh tokens, TOTP factors, recovery codes, rate limits; `audit.security_events` with append-only triggers; `audit.reject_mutation()` message names the table (P0.4) |
-| `0006_rbac_and_organization_units` (proposed, P0.5a) | `tenancy.companies`, `branches`, `business_units`, `warehouses`; `iam.role_assignments`; backfill of `privileged` memberships to TO; runtime UPDATE on `privileged` revoked (§5.10–5.11) |
+| `0006_rbac_and_organization_units` (P0.5a) | `tenancy.companies`, `branches`, `business_units`, `warehouses`; `iam.role_assignments`; backfill of `privileged` memberships to TO; runtime UPDATE on `privileged` revoked (§5.10–5.11) |
 
 ## 8. Verification
 
@@ -588,8 +589,8 @@ Approved policy: strategy §2.4 (PO data-protection rules 1–10). Code: `apps/a
 | `tenancy.tenant` | `code`, `name`, `status`, `default_language`: INTERNAL | `reason`: INTERNAL |
 | `kernel.job` | — | `job_name`, `job_id`, `attempt`: INTERNAL |
 | `iam.identity` (security events, P0.4) | — | `reason`, `method`, `state`, `sessions_revoked`, `codes_remaining`, `codes_issued`, `rehashed`, `limiter`: INTERNAL. `attempted_email`: RESTRICTED, masked (only for attempts on unknown accounts). Passwords, TOTP secrets and codes, recovery codes and session tokens are never passed to the writer; the integration test scans the stored rows for every such value issued in the run |
-| `tenancy.company`, `tenancy.branch`, `tenancy.business_unit`, `tenancy.warehouse` (P0.5a, proposed) | `code`, `name`, `status`, `address`, `company_id`, `branch_id`, `is_head_office`, `sellable`: INTERNAL | `reason`: INTERNAL |
-| `iam.role_assignment` (P0.5a, proposed) | `membership_id`, `role_code`, `scope_level`, `company_id`, `branch_id`, `warehouse_id`: INTERNAL | `reason`: INTERNAL |
+| `tenancy.company`, `tenancy.branch`, `tenancy.business_unit`, `tenancy.warehouse` (P0.5a) | `code`, `name`, `status`, `address`, `company_id`, `branch_id`, `is_head_office`, `sellable`: INTERNAL | `reason`: INTERNAL |
+| `iam.role_assignment` (P0.5a) | `membership_id`, `role_code`, `scope_level`, `company_id`, `branch_id`, `warehouse_id`: INTERNAL | `reason`: INTERNAL |
 
 Later modules add their policies (for example cost fields as CONFIDENTIAL, NPWP and bank accounts as RESTRICTED) in the phase that introduces the entity.
 
@@ -613,19 +614,19 @@ pino censors credential-named keys at the top level and one level down, `Authori
 | DB-11 | Expired and revoked sessions, rotated refresh digests and used recovery codes are kept. Cleanup schedule belongs to P4.5 with the job cleanup (DB-08) |
 | DB-12 | `audit.security_events` has no read path; the audit UI (P0.5) and the platform audit trail (PD-03) decide who may read it. Retention follows PD-02 |
 | DB-13 | Host clients on Docker Desktop are recorded with the `edge` gateway address (§5.9). A production ingress must be declared as trusted in Caddy |
-| DB-14 | **For decision (P0.5a).** Tax Business Locations move from P0.5a to P0.5b. They are not a scope, and their NITKU rule needs the company NPWP, which arrives with the P0.5b settings. This deviates from plan §3.1 |
-| DB-15 | **For decision (P0.5a).** Unit codes `^[A-Z0-9-]{2,20}$`, names 1–120, one optional `address` text ≤ 500, codes unique within the parent (warehouses within their branch), as FR-ORG-02 says |
-| DB-16 | **For decision (P0.5a).** The backfill turns FORCE off on `iam.memberships` inside the migration transaction so that the owner can read the rows, then turns it back on (§5.11 steps 3–5). Alternative: no backfill, and re-seed development data |
-| DB-17 | **For decision (P0.5a).** Tenants without a privileged membership have no Owner after the backfill. `LAST_OWNER` protects changes from P0.5c on; it does not repair such tenants. The dev seed gives DEMO-2 an Owner |
-| DB-18 | **For decision (P0.5a).** Revoke runtime UPDATE on `privileged` in 0006, before the column is dropped in P0.5c |
-| DB-19 | **For decision (P0.5a).** The backfill writes **no** audit records: the migration is not a product operation, and writing to the FORCE-RLS, append-only `audit.audit_events` would need the same FORCE switch there. The count is reported by the migration and recorded in the P0.5a report. Alternative: one audit record per assignment with actor `system:migration` |
+| DB-14 | **Decided 2026-12-22: yes.** Tax Business Locations move from P0.5a to P0.5b. They are not a scope, and their NITKU rule needs the company NPWP, which arrives with the P0.5b settings. This deviates from plan §3.1 |
+| DB-15 | **Decided 2026-12-22: yes.** Unit codes `^[A-Z0-9-]{2,20}$`, names 1–120, one optional `address` text ≤ 500, codes unique within the parent (warehouses within their branch), as FR-ORG-02 says |
+| DB-16 | **Decided 2026-12-22:** backfill with FORCE switched off temporarily inside the migration transaction. Required tests: FORCE on `iam.memberships` is on again after the migration, and the migration rolls back completely when any step fails. Original item: the backfill turns FORCE off on `iam.memberships` inside the migration transaction so that the owner can read the rows, then turns it back on (§5.11 steps 3–5). Alternative: no backfill, and re-seed development data |
+| DB-17 | **Decided 2026-12-22: yes.** Tenants without a privileged membership have no Owner after the backfill. `LAST_OWNER` protects changes from P0.5c on; it does not repair such tenants. The dev seed gives DEMO-2 an Owner |
+| DB-18 | **Decided 2026-12-22: yes.** Revoke runtime UPDATE on `privileged` in 0006, before the column is dropped in P0.5c |
+| DB-19 | **Decided 2026-12-22: write one audit record per backfilled assignment, actor `system:migration`** (§5.11 step 5). Original proposal: the backfill writes no audit records: the migration is not a product operation, and writing to the FORCE-RLS, append-only `audit.audit_events` would need the same FORCE switch there. The count is reported by the migration and recorded in the P0.5a report. Alternative: one audit record per assignment with actor `system:migration` |
 | DB-08 | Completed jobs are deleted by Graphile Worker; permanently failed jobs remain in `graphile_worker._private_jobs` until cleaned. A cleanup schedule (Graphile `cleanup` tasks) and an operator view belong to P4.5 operations |
 
 ## 12. Change log
 
 | Version | Date | Summary |
 |---|---|---|
-| 0.4 | 2026-12-22 | P0.4 slice approved (Q-01). P0.5a slice proposed: organization units (§5.10), `iam.role_assignments` and the backfill of `privileged` to TO (§5.11, Q-06), identity-context policy (§4.4), migration 0006 (§7), entity policies (§10.4), planned extensions (§9). DB-02 and DB-10 decided (Q-11); DB-09 updated; decisions DB-14…DB-19 for the PO |
+| 0.4 | 2026-12-22 | P0.4 slice approved (Q-01). P0.5a slice proposed: organization units (§5.10), `iam.role_assignments` and the backfill of `privileged` to TO (§5.11, Q-06), identity-context policy (§4.4), migration 0006 (§7), entity policies (§10.4), planned extensions (§9). DB-02 and DB-10 decided (Q-11); DB-09 updated; decisions DB-14…DB-19 for the PO. Approved 2026-12-22 with those decisions (DB-19: audit records with actor `system:migration`) |
 | 0.1 | 2026-12-18 | First slice for P0.2 (PO instruction "P0.2 Database & Multi-Tenant Foundation"): conventions, tenant-owned table pattern, tenant context, roles, migrations, `tenancy.tenants`, `kernel.idempotency_records` |
 | 0.3 | 2026-12-18 | P0.3 slice approved (PO). P0.4 slice (PO instruction "Proceed with P0.4"): identity context (§4.4), `verified-membership` source (§4.2), `iam` tables (§5.6–5.8), `audit.security_events` and trusted proxy IP (§5.9, PD-04), migration 0005, P0.4 verification (§8), security-event policy (§10.4), open items DB-09…DB-13, DB-02 status. DB-05…DB-07 recorded as decided (PD-01…PD-04) |
 | 0.2 | 2026-12-18 | P0.2 slice approved by the PO. P0.3 slice (PO instruction "P0.2 Formal Approval & Start P0.3"): `audit.audit_events` (§5.4), the Graphile Worker job schema and its privileges (§5.5), the classification catalog and audit allow-lists (§10), the runtime-role name rule (§6.3), P0.3 verification (§8), open items DB-05…DB-08. Former §10–§11 renumbered §11–§12 |
