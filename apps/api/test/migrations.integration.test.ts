@@ -422,7 +422,22 @@ describe.skipIf(!it_db)('migrations (real PostgreSQL, app_owner role)', () => {
           ),
       ),
     );
+    expect(locked.code).toBe(SQLSTATE.checkViolation);
     expect(locked.message).toMatch(/base currency is locked/);
+    // One head-office Tax Business Location per company, whatever the service checks.
+    const secondHeadOffice = await pgFailure(
+      withTenantTransaction(
+        runtime,
+        establishTenantContext(tenants[0]!, 'internal-harness'),
+        (tx) =>
+          sql`insert into tenancy.tax_business_locations
+                (company_id, code, name, nitku, is_head_office)
+              values (${companies[0]!}, 'TKU-A', 'A', '1111111111111111000000', true),
+                     (${companies[0]!}, 'TKU-B', 'B', '1111111111111111000001', true)`.execute(tx),
+      ),
+    );
+    expect(secondHeadOffice.code).toBe(SQLSTATE.uniqueViolation);
+    expect(secondHeadOffice.message).toMatch(/tax_business_locations_one_head_office/);
     await withTenantTransaction(
       runtime,
       establishTenantContext(tenants[0]!, 'internal-harness'),

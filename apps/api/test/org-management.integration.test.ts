@@ -415,6 +415,50 @@ describe.skipIf(!it_db)('organization management (real PostgreSQL)', () => {
     });
   });
 
+  describe('concurrency: the company row serializes structural changes', () => {
+    it('two administrators deactivating the last two branches at once leave one active (b-1)', async () => {
+      const c = await newCompany();
+      const b2 = body<{ id: string; version: number }>(
+        await ownerA.post(
+          '/api/v1/org/branches',
+          { companyId: c.id, code: 'B-2', name: 'Two' },
+          key(),
+        ),
+      );
+      const ownerA2 = await signIn(await member(tenantA, [{ role: 'TA', scope: { level: 'T' } }]));
+      const results = await Promise.all([
+        ownerA.post(`/api/v1/org/branches/${c.ho.id}/deactivate`, { version: c.ho.version }),
+        ownerA2.post(`/api/v1/org/branches/${b2.id}/deactivate`, { version: b2.version }),
+      ]);
+      expect(results.map((r) => r.statusCode).sort()).toEqual([200, 409]);
+      const active = body<{ items: unknown[] }>(
+        await ownerA.get(`/api/v1/org/branches?companyId=${c.id}&status=ACTIVE`),
+      ).items;
+      expect(active).toHaveLength(1);
+    });
+
+    it('a warehouse created while its branch is deactivated never ends up under an inactive branch', async () => {
+      const c = await newCompany();
+      const b2 = body<{ id: string; version: number }>(
+        await ownerA.post(
+          '/api/v1/org/branches',
+          { companyId: c.id, code: 'B-2', name: 'Two' },
+          key(),
+        ),
+      );
+      const [create, off] = await Promise.all([
+        ownerA.post(
+          '/api/v1/org/warehouses',
+          { branchId: b2.id, code: 'W-R', name: 'Race' },
+          key(),
+        ),
+        ownerA.post(`/api/v1/org/branches/${b2.id}/deactivate`, { version: b2.version }),
+      ]);
+      // Either order is fine; both succeeding is not.
+      expect([create.statusCode, off.statusCode]).not.toEqual([201, 200]);
+    });
+  });
+
   // ---- Settings and identifiers -----------------------------------------------------------------
 
   describe('company settings and Indonesian identifiers (FR-ORG-03, FR-L10N-02…09; b-3…b-6)', () => {
@@ -710,6 +754,70 @@ describe.skipIf(!it_db)('organization management (real PostgreSQL)', () => {
         key(),
       );
       expect(fields(dupNitku)[0]).toMatchObject({ field: 'nitku', code: 'duplicate' });
+    });
+  });
+
+  describe('a company with an NPWP and its head-office tax location (09 DB-25)', () => {
+    it('is deactivated with its head-office location and gets it back on reactivation', async () => {
+      const c = await newCompany();
+      const npwp = randomDigits(16);
+      await ownerA.patch(`/api/v1/org/companies/${c.id}/settings`, { version: 1, npwp });
+      const ho = body<{ id: string }>(
+        await ownerA.post(
+          '/api/v1/org/tax-locations',
+          {
+            companyId: c.id,
+            code: 'TKU-1',
+            name: 'HO',
+            nitku: `${npwp}000000`,
+            isHeadOffice: true,
+          },
+          key(),
+        ),
+      );
+      const other = body<{ id: string; version: number }>(
+        await ownerA.post(
+          '/api/v1/org/tax-locations',
+          { companyId: c.id, code: 'TKU-2', name: 'Other', nitku: `${npwp}000001` },
+          key(),
+        ),
+      );
+      let version = body<{ version: number }>(
+        await ownerA.get(`/api/v1/org/companies/${c.id}`),
+      ).version;
+      const blockedByOther = await ownerA.post(`/api/v1/org/companies/${c.id}/deactivate`, {
+        version,
+      });
+      expect(fields(blockedByOther)[0]).toMatchObject({
+        field: 'taxLocations',
+        code: 'active_children',
+      });
+
+      await ownerA.post(`/api/v1/org/tax-locations/${other.id}/deactivate`, {
+        version: other.version,
+      });
+      const off = await ownerA.post(`/api/v1/org/companies/${c.id}/deactivate`, { version });
+      expect(off.statusCode, off.body).toBe(200);
+      expect(body(await ownerA.get(`/api/v1/org/tax-locations/${ho.id}`))).toMatchObject({
+        status: 'INACTIVE',
+      });
+      expect((await auditFor(tenantA, ho.id)).at(-1)).toMatchObject({
+        action: 'tenancy.tax_business_location.deactivated',
+        metadata: { reason: 'company_deactivated' },
+      });
+
+      version = body<{ version: number }>(off).version;
+      const on = await ownerA.post(`/api/v1/org/companies/${c.id}/reactivate`, { version });
+      expect(on.statusCode, on.body).toBe(200);
+      expect(body(await ownerA.get(`/api/v1/org/tax-locations/${ho.id}`))).toMatchObject({
+        status: 'ACTIVE',
+      });
+      expect(body(await ownerA.get(`/api/v1/org/tax-locations/${other.id}`))).toMatchObject({
+        status: 'INACTIVE',
+      });
+      expect((await ownerA.get(`/api/v1/org/companies/${c.id}/settings`)).json()).toMatchObject({
+        taxSetup: { headOfficeLocationMissing: false },
+      });
     });
   });
 

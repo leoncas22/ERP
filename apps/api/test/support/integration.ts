@@ -34,4 +34,6 @@ export const SQLSTATE = {
   insufficientPrivilege: '42501',
   foreignKeyViolation: '23503',
   invalidTextRepresentation: '22P02',
+  checkViolation: '23514',
+  uniqueViolation: '23505',
 } as const;

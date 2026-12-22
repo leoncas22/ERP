@@ -248,6 +248,18 @@ const getTaxLocation = (tx: Tx, id: string, lock = false) => {
   return (lock ? q.forUpdate() : q).executeTakeFirst();
 };
 
+/**
+ * Concurrency rule (09 §5.12): the company row is the lock for its structure. Commands that
+ * check or change sibling or child state (deactivation, reactivation) lock it FOR UPDATE;
+ * commands that rely on a parent's state staying put (creates, links, NITKU edits) lock it
+ * FOR SHARE. The company is always locked before the unit, so commands cannot deadlock each
+ * other, and the counts behind DEACTIVATION_BLOCKED cannot be raced.
+ */
+async function lockCompany(tx: Tx, id: string, mode: 'share' | 'update'): Promise<Company> {
+  const q = tx.selectFrom('tenancy.companies').selectAll().where('id', '=', id);
+  return (mode === 'share' ? q.forShare() : q.forUpdate()).executeTakeFirstOrThrow();
+}
+
 async function companyTimezone(tx: Tx, companyId: string): Promise<SupportedTimezone> {
   const c = await tx
     .selectFrom('tenancy.companies')
@@ -609,9 +621,9 @@ export async function updateNumbering(
 // ---- Parents and links ------------------------------------------------------------------------
 
 async function activeCompanyFor(tx: Tx, caller: Caller, companyId: string) {
-  const c = await getCompany(tx, companyId);
-  if (!c) throw new TargetNotFound('company', companyId);
+  if (!(await getCompany(tx, companyId))) throw new TargetNotFound('company', companyId);
   authorize(caller, 'company', companyId, { companyId });
+  const c = await lockCompany(tx, companyId, 'share');
   if (c.status !== 'ACTIVE') throw fail('INACTIVE_MASTER_RECORD', 'companyId', 'parent_inactive');
   return c;
 }
@@ -655,9 +667,12 @@ export async function updateBranch(
     taxLocationId?: string | null;
   },
 ) {
-  const b = await getBranch(tx, id, true);
-  if (!b) throw new TargetNotFound('branch', id);
-  authorize(caller, 'branch', id, { companyId: b.company_id, branchId: id });
+  const found = await getBranch(tx, id);
+  if (!found) throw new TargetNotFound('branch', id);
+  authorize(caller, 'branch', id, { companyId: found.company_id, branchId: id });
+  // The tax location link depends on the location's state: company lock first.
+  if (input.taxLocationId !== undefined) await lockCompany(tx, found.company_id, 'share');
+  const b = (await getBranch(tx, id, true))!;
   checkVersion(b, input.version);
   const changes = diff(b, {
     code: input.code,
@@ -750,9 +765,12 @@ export async function createWarehouseCommand(
     sellable?: boolean;
   },
 ) {
-  const b = await getBranch(tx, input.branchId);
-  if (!b) throw new TargetNotFound('branch', input.branchId);
-  authorize(caller, 'branch', b.id, { companyId: b.company_id, branchId: b.id });
+  const found = await getBranch(tx, input.branchId);
+  if (!found) throw new TargetNotFound('branch', input.branchId);
+  authorize(caller, 'branch', found.id, { companyId: found.company_id, branchId: found.id });
+  // Branch status changes hold the company lock FOR UPDATE, so the branch stays active.
+  await lockCompany(tx, found.company_id, 'share');
+  const b = (await getBranch(tx, found.id))!;
   if (b.status !== 'ACTIVE') throw fail('INACTIVE_MASTER_RECORD', 'branchId', 'parent_inactive');
   const id = await createWarehouse(tx, caller.actor, caller.ctx, b.id, input);
   return warehouseView((await getWarehouse(tx, id))!);
@@ -867,11 +885,13 @@ export async function updateTaxLocation(
   id: string,
   input: UnitFields & { version: number; nitku?: string },
 ) {
-  const l = await getTaxLocation(tx, id, true);
-  if (!l) throw new TargetNotFound('tax_location', id);
-  authorize(caller, 'tax_location', id, { companyId: l.company_id });
+  const found = await getTaxLocation(tx, id);
+  if (!found) throw new TargetNotFound('tax_location', id);
+  authorize(caller, 'tax_location', id, { companyId: found.company_id });
+  // The NITKU must match the NPWP, which a settings update changes under FOR UPDATE.
+  const c = await lockCompany(tx, found.company_id, 'share');
+  const l = (await getTaxLocation(tx, id, true))!;
   checkVersion(l, input.version);
-  const c = (await getCompany(tx, l.company_id))!;
   const changes = diff(l, {
     code: input.code,
     name: input.name,
@@ -962,12 +982,14 @@ async function setStatus(
   status: OrgUnitStatus,
   reason?: string,
 ) {
-  await tx
+  const r = await tx
     .updateTable(TABLE[kind])
     .set({ status, version: row.version + 1, updated_at: sql`now()` })
     .where('id', '=', row.id)
     .where('version', '=', row.version)
     .executeTakeFirstOrThrow();
+  // The row is locked and its version checked; a miss here means a rule above is wrong.
+  if (r.numUpdatedRows !== 1n) throw new AppError('STALE_VERSION');
   const verb = status === 'ACTIVE' ? 'reactivated' : 'deactivated';
   await audit(
     tx,
@@ -982,46 +1004,60 @@ async function setStatus(
   );
 }
 
-/** Loads, scopes and authorizes the target of a status command; returns it and its scope. */
+/**
+ * Loads, scopes and authorizes the target of a status command, with the company row locked
+ * FOR UPDATE first (see lockCompany), then the unit. Returns the unit, its company and whether
+ * its parent is active.
+ */
 async function statusTarget(tx: Tx, caller: Caller, kind: UnitKind, id: string) {
+  const found = await (
+    {
+      company: getCompany,
+      branch: getBranch,
+      business_unit: getBusinessUnit,
+      warehouse: getWarehouse,
+      tax_location: getTaxLocation,
+    } as const
+  )[kind](tx, id);
+  if (!found) throw new TargetNotFound(kind, id);
+  const companyId = 'company_id' in found ? found.company_id : found.id;
+  const target: ScopeTarget =
+    kind === 'warehouse'
+      ? {
+          companyId,
+          branchId: (found as Warehouse).branch_id,
+          warehouseId: id,
+        }
+      : kind === 'branch'
+        ? { companyId, branchId: id }
+        : { companyId };
+  authorize(caller, kind, id, target);
+  const company = await lockCompany(tx, companyId, 'update');
   switch (kind) {
-    case 'company': {
-      const c = await getCompany(tx, id, true);
-      if (!c) throw new TargetNotFound(kind, id);
-      authorize(caller, kind, id, { companyId: id });
-      return { row: { ...c, company_id: c.id }, parentActive: true };
-    }
-    case 'branch': {
-      const b = await getBranch(tx, id, true);
-      if (!b) throw new TargetNotFound(kind, id);
-      authorize(caller, kind, id, { companyId: b.company_id, branchId: id });
-      const c = (await getCompany(tx, b.company_id))!;
-      return { row: b, parentActive: c.status === 'ACTIVE' };
-    }
-    case 'business_unit': {
-      const u = await getBusinessUnit(tx, id, true);
-      if (!u) throw new TargetNotFound(kind, id);
-      authorize(caller, kind, id, { companyId: u.company_id });
-      const c = (await getCompany(tx, u.company_id))!;
-      return { row: u, parentActive: c.status === 'ACTIVE' };
-    }
+    case 'company':
+      return { row: { ...company, company_id: company.id }, company, parentActive: true };
+    case 'branch':
+      return {
+        row: (await getBranch(tx, id, true))!,
+        company,
+        parentActive: company.status === 'ACTIVE',
+      };
+    case 'business_unit':
+      return {
+        row: (await getBusinessUnit(tx, id, true))!,
+        company,
+        parentActive: company.status === 'ACTIVE',
+      };
+    case 'tax_location':
+      return {
+        row: (await getTaxLocation(tx, id, true))!,
+        company,
+        parentActive: company.status === 'ACTIVE',
+      };
     case 'warehouse': {
-      const w = await getWarehouse(tx, id, true);
-      if (!w) throw new TargetNotFound(kind, id);
-      authorize(caller, kind, id, {
-        companyId: w.company_id,
-        branchId: w.branch_id,
-        warehouseId: id,
-      });
+      const w = (await getWarehouse(tx, id, true))!;
       const b = (await getBranch(tx, w.branch_id))!;
-      return { row: w, parentActive: b.status === 'ACTIVE' };
-    }
-    case 'tax_location': {
-      const l = await getTaxLocation(tx, id, true);
-      if (!l) throw new TargetNotFound(kind, id);
-      authorize(caller, kind, id, { companyId: l.company_id });
-      const c = (await getCompany(tx, l.company_id))!;
-      return { row: l, parentActive: c.status === 'ACTIVE' };
+      return { row: w, company, parentActive: b.status === 'ACTIVE' };
     }
   }
 }
@@ -1033,7 +1069,7 @@ export async function deactivate(
   id: string,
   version: number,
 ) {
-  const { row } = await statusTarget(tx, caller, kind, id);
+  const { row, company } = await statusTarget(tx, caller, kind, id);
   checkVersion(row, version);
   if (row.status !== 'ACTIVE') throw new AppError('INVALID_STATUS_TRANSITION');
 
@@ -1050,8 +1086,7 @@ export async function deactivate(
     if ((await countActive(tx, 'tenancy.branches', 'tax_location_id', id)) > 0) {
       throw blocked('branches', 'in_use');
     }
-    const c = (await getCompany(tx, l.company_id))!;
-    if (l.is_head_office && c.npwp !== null)
+    if (l.is_head_office && company.npwp !== null)
       throw blocked('isHeadOffice', 'head_office_tax_location');
   }
   if (kind === 'company') {
@@ -1060,11 +1095,21 @@ export async function deactivate(
     for (const [table, field] of [
       ['tenancy.warehouses', 'warehouses'],
       ['tenancy.business_units', 'businessUnits'],
-      ['tenancy.tax_business_locations', 'taxLocations'],
     ] as const) {
       if ((await countActive(tx, table, 'company_id', id)) > 0)
         throw blocked(field, 'active_children');
     }
+    // The head-office tax location cannot be deactivated on its own while the company has an
+    // NPWP, so it goes with the company (09 DB-25); other locations must be deactivated first.
+    const locations = await tx
+      .selectFrom('tenancy.tax_business_locations')
+      .selectAll()
+      .where('company_id', '=', id)
+      .where('status', '=', 'ACTIVE')
+      .forUpdate()
+      .execute();
+    const cascaded = locations.filter((l) => l.is_head_office && company.npwp !== null);
+    if (locations.length > cascaded.length) throw blocked('taxLocations', 'active_children');
     const branches = await tx
       .selectFrom('tenancy.branches')
       .selectAll()
@@ -1075,6 +1120,8 @@ export async function deactivate(
     if (branches.length > 1) throw blocked('branches', 'active_children');
     for (const b of branches)
       await setStatus(tx, caller, 'branch', b, 'INACTIVE', 'company_deactivated');
+    for (const l of cascaded)
+      await setStatus(tx, caller, 'tax_location', l, 'INACTIVE', 'company_deactivated');
   }
   await setStatus(tx, caller, kind, row, 'INACTIVE');
   return (await readUnit(tx, caller.authz, kind, id))!;
@@ -1087,7 +1134,7 @@ export async function reactivate(
   id: string,
   version: number,
 ) {
-  const { row, parentActive } = await statusTarget(tx, caller, kind, id);
+  const { row, company, parentActive } = await statusTarget(tx, caller, kind, id);
   checkVersion(row, version);
   if (row.status !== 'INACTIVE') throw new AppError('INVALID_STATUS_TRANSITION');
   if (!parentActive) {
@@ -1108,6 +1155,19 @@ export async function reactivate(
       .forUpdate()
       .executeTakeFirstOrThrow();
     await setStatus(tx, caller, 'branch', ho, 'ACTIVE', 'company_reactivated');
+  }
+  if (kind === 'company' && company.npwp !== null) {
+    const location = await tx
+      .selectFrom('tenancy.tax_business_locations')
+      .selectAll()
+      .where('company_id', '=', id)
+      .where('is_head_office', '=', true)
+      .where('status', '=', 'INACTIVE')
+      .forUpdate()
+      .executeTakeFirst();
+    if (location) {
+      await setStatus(tx, caller, 'tax_location', location, 'ACTIVE', 'company_reactivated');
+    }
   }
   return (await readUnit(tx, caller.authz, kind, id))!;
 }
