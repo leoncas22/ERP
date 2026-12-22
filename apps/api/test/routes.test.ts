@@ -6,9 +6,10 @@ import { establishTenantContext, TenantContextError } from '../src/db/tenant-con
 import { parseKeyring } from '../src/iam/crypto.js';
 import { createMemoryLimiter } from '../src/iam/rate-limit.js';
 import { AuthService } from '../src/iam/service.js';
+import { ORG_RESOURCES } from '../src/tenancy/org-routes.js';
 
 /**
- * HTTP surface (P0.2 → P0.5a). No route lets a client create or choose a tenant context: the
+ * HTTP surface (P0.2 → P0.5b). No route lets a client create or choose a tenant context: the
  * only tenant selector (`POST /auth/tenant`) needs an authenticated session and is checked
  * against that identity's memberships (BR-TEN-02). Requests without a session never reach a
  * database path (the fake database below throws if touched).
@@ -57,7 +58,7 @@ function app(withAuth = true) {
 }
 
 describe('HTTP surface in P0.5a', () => {
-  it('registers only health, readiness, authentication, and the read-only tenant, RBAC and organization routes', async () => {
+  it('registers only health, readiness, authentication, tenant, RBAC and organization routes', async () => {
     const a = app();
     await a.ready();
     const routes = a.printRoutes({ commonPrefix: false });
@@ -83,11 +84,58 @@ describe('HTTP surface in P0.5a', () => {
         '/api/v1/me/permissions',
         '/api/v1/roles',
         '/api/v1/org/units',
-        '/api/v1/org/companies/:id',
-        '/api/v1/org/branches/:id',
-        '/api/v1/org/warehouses/:id',
+        ...ORG_RESOURCES.flatMap(([r]) => [
+          `/api/v1/org/${r}`,
+          `/api/v1/org/${r}/:id`,
+          `/api/v1/org/${r}/:id/deactivate`,
+          `/api/v1/org/${r}/:id/reactivate`,
+        ]),
+        '/api/v1/org/companies/:id/settings',
+        '/api/v1/org/companies/:id/numbering',
       ]),
     );
+  });
+
+  it('every organization route, read or write, requires a session before any database access', async () => {
+    const a = app();
+    const forged = '00000000-0000-4000-8000-000000000000';
+    const calls: ['GET' | 'POST' | 'PATCH', string][] = [
+      ['GET', '/api/v1/org/units'],
+      ['PATCH', `/api/v1/org/companies/${forged}/settings`],
+      ['GET', `/api/v1/org/companies/${forged}/settings`],
+      ['PATCH', `/api/v1/org/companies/${forged}/numbering`],
+      ['GET', `/api/v1/org/companies/${forged}/numbering`],
+      ...ORG_RESOURCES.flatMap(([r]): ['GET' | 'POST' | 'PATCH', string][] => [
+        ['GET', `/api/v1/org/${r}`],
+        ['POST', `/api/v1/org/${r}`],
+        ['GET', `/api/v1/org/${r}/${forged}`],
+        ['PATCH', `/api/v1/org/${r}/${forged}`],
+        ['POST', `/api/v1/org/${r}/${forged}/deactivate`],
+        ['POST', `/api/v1/org/${r}/${forged}/reactivate`],
+      ]),
+    ];
+    for (const [method, url] of calls) {
+      const res = await a.inject({
+        method,
+        url,
+        headers: { ...SAME_ORIGIN, 'x-tenant-id': forged, 'idempotency-key': 'k-1' },
+        ...(method === 'GET' ? {} : { payload: { version: 1, tenantId: forged } }),
+      });
+      expect(res.statusCode, `${method} ${url}`).toBe(401);
+    }
+    await a.close();
+  });
+
+  it('organization writes are refused cross-origin before authentication (CSRF)', async () => {
+    const a = app();
+    const res = await a.inject({
+      method: 'POST',
+      url: '/api/v1/org/companies',
+      headers: { origin: 'http://evil.test', 'x-stockwise-request': '1' },
+      payload: { code: 'X-1', name: 'x' },
+    });
+    expect(res.statusCode).toBe(403);
+    await a.close();
   });
 
   it('every P0.5a route is read-only and requires a session before any database access', async () => {

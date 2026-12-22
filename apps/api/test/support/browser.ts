@@ -64,7 +64,7 @@ export class Browser {
   }
 
   async request(
-    method: 'GET' | 'POST',
+    method: 'GET' | 'POST' | 'PATCH',
     url: string,
     payload?: unknown,
     headers: Record<string, string> = {},
@@ -75,7 +75,7 @@ export class Browser {
       url,
       remoteAddress: this.remoteAddress,
       headers: {
-        ...(method === 'POST' ? SAME_ORIGIN : {}),
+        ...(method === 'GET' ? {} : SAME_ORIGIN),
         'user-agent': 'vitest-browser/1.0',
         ...(cookie ? { cookie } : {}),
         ...headers,
@@ -96,6 +96,10 @@ export class Browser {
 
   post(url: string, payload?: unknown, headers?: Record<string, string>) {
     return this.request('POST', url, payload ?? {}, headers);
+  }
+
+  patch(url: string, payload: unknown, headers?: Record<string, string>) {
+    return this.request('PATCH', url, payload, headers);
   }
 }
 

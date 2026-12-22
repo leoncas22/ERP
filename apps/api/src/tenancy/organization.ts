@@ -3,12 +3,14 @@ import {
   branchAuditPolicy,
   businessUnitAuditPolicy,
   companyAuditPolicy,
+  numberingAuditPolicy,
   warehouseAuditPolicy,
 } from '../audit/catalog.js';
 import { recordAudit, type AuditRequestContext } from '../audit/writer.js';
-import type { Database, OrgUnitStatus } from '../db/schema.js';
+import type { Database, OrgUnitStatus, SupportedTimezone } from '../db/schema.js';
 import type { Actor } from '../kernel/identity.js';
 import type { Authorizer } from '../iam/authorization.js';
+import { DOCUMENT_TYPES } from './settings.js';
 
 /**
  * Organization units (FR-ORG-02/07, DC-05; 09 §5.10; 10 §3.3).
@@ -52,7 +54,33 @@ export async function createCompany(
     },
   });
   const ho = await createBranch(tx, actor, ctx, company.id, { ...HEAD_OFFICE }, true);
+  await createNumberingDefaults(tx, actor, ctx, company.id);
   return { companyId: company.id, headOfficeBranchId: ho };
+}
+
+/** Numbering settings with the SD-04 default prefixes, created with every company. */
+async function createNumberingDefaults(
+  tx: Tx,
+  actor: Actor,
+  ctx: AuditRequestContext,
+  companyId: string,
+): Promise<void> {
+  await tx.insertInto('tenancy.numbering_settings').values({ company_id: companyId }).execute();
+  await tx
+    .insertInto('tenancy.document_prefixes')
+    .values(
+      DOCUMENT_TYPES.map(([t, prefix]) => ({ company_id: companyId, document_type: t, prefix })),
+    )
+    .execute();
+  await recordAudit(tx, numberingAuditPolicy, actor, ctx, {
+    action: 'tenancy.numbering_settings.created',
+    targetId: companyId,
+    companyId,
+    after: {
+      branch_segment: false,
+      ...Object.fromEntries(DOCUMENT_TYPES.map(([t, p]) => [`prefix_${t.toLowerCase()}`, p])),
+    },
+  });
 }
 
 export async function createBranch(
@@ -60,7 +88,10 @@ export async function createBranch(
   actor: Actor,
   ctx: AuditRequestContext,
   companyId: string,
-  input: UnitInput,
+  input: UnitInput & {
+    timezoneOverride?: SupportedTimezone | null;
+    taxLocationId?: string | null;
+  },
   isHeadOffice = false,
 ): Promise<string> {
   const b = await tx
@@ -71,8 +102,19 @@ export async function createBranch(
       name: input.name,
       address: input.address ?? null,
       is_head_office: isHeadOffice,
+      timezone_override: input.timezoneOverride ?? null,
+      tax_location_id: input.taxLocationId ?? null,
     })
-    .returning(['id', 'code', 'name', 'status', 'address', 'is_head_office'])
+    .returning([
+      'id',
+      'code',
+      'name',
+      'status',
+      'address',
+      'is_head_office',
+      'timezone_override',
+      'tax_location_id',
+    ])
     .executeTakeFirstOrThrow();
   await recordAudit(tx, branchAuditPolicy, actor, ctx, {
     action: 'tenancy.branch.created',
@@ -85,6 +127,8 @@ export async function createBranch(
       address: b.address,
       company_id: companyId,
       is_head_office: b.is_head_office,
+      timezone_override: b.timezone_override,
+      tax_location_id: b.tax_location_id,
     },
   });
   return b.id;

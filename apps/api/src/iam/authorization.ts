@@ -120,6 +120,16 @@ export class Authorizer {
     return this.assignments.some((a) => covers(a, target));
   }
 
+  /**
+   * Units the caller can see at all (API-01 visibility, any role), as query predicates for
+   * scoped lists. Ancestors shown only as references are not included.
+   */
+  visibility(): ScopeSet {
+    const set = emptyScope();
+    for (const a of this.assignments) addScope(set, a);
+    return set;
+  }
+
   /** Units where the permission is held outright, as query predicates (08 §12.4 scopeFilter). */
   scopeFilter(permission: PermissionCode): ScopeSet {
     const set = emptyScope();

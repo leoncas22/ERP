@@ -22,6 +22,16 @@ export const VALIDATION_CODES = [
   'password_compromised',
   'password_contains_email',
   'password_unchanged',
+  // Role assignment (P0.5a)
+  'scope_not_allowed',
+  // Organization management (P0.5b)
+  'duplicate',
+  'parent_inactive',
+  'npwp_required',
+  'active_children',
+  'last_active_branch',
+  'in_use',
+  'head_office_tax_location',
 ] as const;
 export type ValidationCode = (typeof VALIDATION_CODES)[number];
 

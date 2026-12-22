@@ -1,3 +1,4 @@
+import { DOCUMENT_TYPE_CODES } from '../tenancy/settings.js';
 import { defineAuditPolicy } from './policy.js';
 
 /**
@@ -36,10 +37,28 @@ const orgUnitFields = {
   address: { classification: 'INTERNAL' },
 } as const;
 
-/** Organization units (09 §5.10, P0.5a). Company identifiers arrive with P0.5b. */
+const I = { classification: 'INTERNAL' } as const;
+
+/**
+ * Organization units (09 §5.10, §5.12). Company identifiers are the company's own, so they are
+ * INTERNAL (FR-ORG-03); identifiers of individuals (NIK) are RESTRICTED when they arrive.
+ */
 export const companyAuditPolicy = defineAuditPolicy({
   entityType: 'tenancy.company',
-  fields: { ...orgUnitFields },
+  fields: {
+    ...orgUnitFields,
+    legal_name: I,
+    npwp: I,
+    legacy_npwp: I,
+    pkp: I,
+    pkp_effective_date: I,
+    nib: I,
+    base_currency: I,
+    locale: I,
+    timezone: I,
+    fiscal_year_start_month: I,
+    bu_mandatory: I,
+  },
   metadata: { reason: { classification: 'INTERNAL' } },
 });
 
@@ -49,8 +68,27 @@ export const branchAuditPolicy = defineAuditPolicy({
     ...orgUnitFields,
     company_id: { classification: 'INTERNAL' },
     is_head_office: { classification: 'INTERNAL' },
+    timezone_override: I,
+    tax_location_id: I,
   },
   metadata: { reason: { classification: 'INTERNAL' } },
+});
+
+/** Tax Business Locations (09 §5.12). The NITKU belongs to the company: INTERNAL. */
+export const taxLocationAuditPolicy = defineAuditPolicy({
+  entityType: 'tenancy.tax_business_location',
+  fields: { ...orgUnitFields, company_id: I, nitku: I, is_head_office: I },
+  metadata: { reason: I },
+});
+
+/** Numbering settings (09 §5.12): the branch segment and one field per document type. */
+export const numberingAuditPolicy = defineAuditPolicy({
+  entityType: 'tenancy.numbering_settings',
+  fields: {
+    branch_segment: I,
+    ...Object.fromEntries(DOCUMENT_TYPE_CODES.map((t) => [`prefix_${t.toLowerCase()}`, I])),
+  },
+  metadata: { reason: I },
 });
 
 export const businessUnitAuditPolicy = defineAuditPolicy({
@@ -91,5 +129,7 @@ export const AUDIT_POLICIES = [
   branchAuditPolicy,
   businessUnitAuditPolicy,
   warehouseAuditPolicy,
+  taxLocationAuditPolicy,
+  numberingAuditPolicy,
   roleAssignmentAuditPolicy,
 ] as const;

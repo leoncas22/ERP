@@ -16,6 +16,7 @@ export const en = {
     SUPPLIER_ON_HOLD: 'The supplier is on hold.',
     INVALID_STATUS_TRANSITION: 'This action is not allowed in the current status.',
     STALE_VERSION: 'This record was changed by someone else. Reload and try again.',
+    IDEMPOTENCY_KEY_REUSED: 'This request key was already used for a different request.',
     CONCURRENT_UPDATE: 'Another change is in progress. Nothing was saved; please try again.',
     PERIOD_LOCKED: 'The posting date falls in a locked period.',
     FUTURE_DATED_STOCK_DOCUMENT: 'Stock documents cannot be dated in the future.',
@@ -81,6 +82,14 @@ export const en = {
     password_contains_email: 'The password must not contain your email name.',
     password_unchanged: 'The new password must be different from the current one.',
     scope_not_allowed: 'This role cannot be assigned at that scope level.',
+    duplicate: 'This value is already used here.',
+    parent_inactive: 'The unit it belongs to is inactive.',
+    npwp_required: 'Set the company NPWP first.',
+    active_children: 'Active units still belong to it.',
+    last_active_branch: 'A company needs at least one active branch.',
+    in_use: 'Active branches are still linked to it.',
+    head_office_tax_location:
+      'The head-office tax location is required while the company has an NPWP.',
   },
   /** Predefined role names (05 §2; 10 §3.5, API-05). */
   roles: {

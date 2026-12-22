@@ -19,6 +19,7 @@ export const id: Catalog = {
     SUPPLIER_ON_HOLD: 'Pemasok sedang ditahan.',
     INVALID_STATUS_TRANSITION: 'Tindakan ini tidak diizinkan pada status saat ini.',
     STALE_VERSION: 'Data ini telah diubah oleh pengguna lain. Muat ulang lalu coba lagi.',
+    IDEMPOTENCY_KEY_REUSED: 'Kunci permintaan ini sudah dipakai untuk permintaan lain.',
     CONCURRENT_UPDATE:
       'Ada perubahan lain yang sedang berjalan. Tidak ada yang disimpan; silakan coba lagi.',
     PERIOD_LOCKED: 'Tanggal posting berada dalam periode yang dikunci.',
@@ -85,6 +86,14 @@ export const id: Catalog = {
     password_contains_email: 'Kata sandi tidak boleh memuat nama email Anda.',
     password_unchanged: 'Kata sandi baru harus berbeda dari kata sandi saat ini.',
     scope_not_allowed: 'Peran ini tidak dapat diberikan pada tingkat cakupan tersebut.',
+    duplicate: 'Nilai ini sudah digunakan di sini.',
+    parent_inactive: 'Unit induknya nonaktif.',
+    npwp_required: 'Isi NPWP perusahaan terlebih dahulu.',
+    active_children: 'Masih ada unit aktif di bawahnya.',
+    last_active_branch: 'Perusahaan harus memiliki minimal satu cabang aktif.',
+    in_use: 'Masih ada cabang aktif yang terhubung.',
+    head_office_tax_location:
+      'Lokasi pajak kantor pusat wajib ada selama perusahaan memiliki NPWP.',
   },
   /** Predefined role names (05 §2; 10 §3.5, API-05). */
   roles: {
