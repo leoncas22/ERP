@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | Document | Database Design: conventions, tenant isolation, roles, migrations, and the physical model per slice |
-| Version | 0.3 (P0.2 and P0.3 slices **approved** by the PO on 2026-12-18; P0.4 slice **proposed, awaiting PO approval**) |
+| Version | 0.3 (P0.2 and P0.3 slices **approved** by the PO on 2026-12-18; P0.4 slice **approved** by the PO on 2026-12-22, [strategy §8.5](delivery-phase-strategy.md) Q-01) |
 | Date | 2026-12-18 |
 | Scope of this version | P0.2 slice: database roles, migration mechanism, tenant context, RLS, tenant registry, idempotency store (§5.1–5.2). P0.3 slice: audit records (§5.4), background-job schema (§5.5), data classification catalog and audit allow-lists (§10). P0.4 slice: identity context (§4.4), identities, memberships and sessions (§5.6), MFA factors and recovery codes (§5.7), rate limits (§5.8), the security audit trail and trusted client IP (§5.9). Later slices are added as their phases are authorized |
 | Baseline | [08 System Architecture](08-system-architecture.md) §4.1, §5, §6.1, §9.1, §13.3 · [ADR-002](architecture-decisions/ADR-002-multi-tenant-isolation.md) · [ADR-003](architecture-decisions/ADR-003-data-access-and-authorization.md) · [ADR-009](architecture-decisions/ADR-009-backend-framework-and-data-access.md) · [ADR-011](architecture-decisions/ADR-011-decimal-arithmetic-and-time.md) |

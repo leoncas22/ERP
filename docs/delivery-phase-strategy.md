@@ -3,12 +3,12 @@
 | Field | Value |
 |---|---|
 | Document | Delivery Phase Strategy (planning and implementation governance) |
-| Version | 1.7. The baseline (v1.1) was APPROVED by the Product Owner on 2026-12-17, with the decisions in §8.1 and §8.2. v1.4 applies the PO-approved P0.2/P0.3 swap (2026-12-18) and the approved data-protection policy for the core audit writer (§2.4). The PRD version is unchanged: resequencing is not a scope change (DC-08). v1.5 records P0.3 COMPLETE and the PO decisions from the P0.3 review (§8.3). v1.6 records P0.4 as implemented and reported, with the P0.4 values proposed for approval (§2.4). v1.7 records P0.4 COMPLETE, the approval of the P0.4 values (§2.4, gate E-4 met for P0.4) and the other PO decisions from the P0.4 review (§8.4) |
+| Version | 1.8. The baseline (v1.1) was APPROVED by the Product Owner on 2026-12-17, with the decisions in §8.1 and §8.2. v1.4 applies the PO-approved P0.2/P0.3 swap (2026-12-18) and the approved data-protection policy for the core audit writer (§2.4). The PRD version is unchanged: resequencing is not a scope change (DC-08). v1.5 records P0.3 COMPLETE and the PO decisions from the P0.3 review (§8.3). v1.6 records P0.4 as implemented and reported, with the P0.4 values proposed for approval (§2.4). v1.7 records P0.4 COMPLETE, the approval of the P0.4 values (§2.4, gate E-4 met for P0.4) and the other PO decisions from the P0.4 review (§8.4). v1.8 records the PO approval of the P0.5 plan and the answers to its questions Q-01…Q-15 (§8.5) |
 | Date | 2026-12-22 |
 | Source | Product Owner direction of 2026-12-16 ("strict Phase-by-Phase Development Strategy"). Refines [PRD §17 Release Phasing](02-prd.md#17-release-phasing-retained-detailed-in-deliverable-12) |
 | Baseline | [PRD v1.2](02-prd.md) · [08 System Architecture (proposed)](08-system-architecture.md) · [Traceability matrix](traceability-matrix.md) |
 | Detailed phase map | **Reserved for Deliverable 12** (Implementation Roadmap). This document fixes the phase structure, gates and protocol; 12 fixes the per-subphase requirement allocation, acceptance criteria and estimates |
-| Status of work | **P0.1 COMPLETE** and **P0.2 COMPLETE** (PO approvals of 2026-12-18; [P0.1 report](phase-reports/P0.1-report.md), [P0.2 report](phase-reports/P0.2-report.md)). **P0.3 COMPLETE** (PO approval of 2026-12-18; [P0.3 report](phase-reports/P0.3-report.md)). **P0.4 COMPLETE** (PO approval of 2026-12-22; [P0.4 report](phase-reports/P0.4-report.md)). **P0.5 is authorized up to the plan only** ([P0.5 plan](phase-reports/P0.5-plan.md)); coding needs PO approval of that plan |
+| Status of work | **P0.1 COMPLETE** and **P0.2 COMPLETE** (PO approvals of 2026-12-18; [P0.1 report](phase-reports/P0.1-report.md), [P0.2 report](phase-reports/P0.2-report.md)). **P0.3 COMPLETE** (PO approval of 2026-12-18; [P0.3 report](phase-reports/P0.3-report.md)). **P0.4 COMPLETE** (PO approval of 2026-12-22; [P0.4 report](phase-reports/P0.4-report.md)). **P0.5 plan APPROVED** (2026-12-22, §8.5; [P0.5 plan](phase-reports/P0.5-plan.md)). Next: the 09 and 10 slices for P0.5a, which need PO approval before any P0.5a code (gates E-2, E-3) |
 
 ---
 
@@ -118,6 +118,8 @@ The catalog and allow-lists are in [09 §10](09-database-design.md).
 
 Still open from this area (PD-08): breached-password corpus source and update cadence (P0.4 L-4); invitation, password-reset and MFA-reset lifetimes and their rate limits. The P0.5 plan proposes values for them; they are **not approved** until the PO says so.
 
+**P0.5 values: APPROVED by the PO on 2026-12-22 as proposed in [P0.5 plan §4](phase-reports/P0.5-plan.md) (§8.5 Q-04).** This closes the lifetimes and rate limits of PD-08. Breached-password corpus (§8.5 Q-05): option A now, option B as a deployment option, on the condition stated there.
+
 ---
 
 ## 3. Implementation phases (P0–P4)
@@ -132,7 +134,7 @@ The subphases below are the PO's breakdown. **Exit evidence** combines the PO's 
 | P0.2 | Database & multi-tenant isolation (roles, migrations, tenant context, RLS) | COMPLETE (2026-12-18) |
 | P0.3 | Application runtime & core audit foundation (API runtime, EN/ID localization, company-timezone clock, job runtime, core audit writer) | COMPLETE (2026-12-18) |
 | P0.4 | Authentication, sessions & MFA | COMPLETE (2026-12-22) |
-| P0.5 | RBAC, organization management & audit UI | Planning authorized 2026-12-22 ([plan](phase-reports/P0.5-plan.md)); coding not authorized |
+| P0.5 | RBAC, organization management & audit UI | Plan APPROVED 2026-12-22 ([plan](phase-reports/P0.5-plan.md)); P0.5a waits for approval of its 09 and 10 slices |
 
 **Note N-1 (2026-12-18). Resolved: the PO approved the swap on 2026-12-18; the table above shows the approved sequence.** Original note, kept for the record: The PO instruction of 2026-12-18 authorized "P0.2 — Database & Multi-Tenant Foundation". In the table above that content is **P0.3**, and P0.2 is the frontend and backend application foundations. The work was executed as instructed and is reported as P0.2. Proposed resolution: **swap the two rows**:
 - P0.2 = database connection, tenant context and tenant isolation (done; [09 v0.1](09-database-design.md)).
@@ -324,13 +326,13 @@ This placement was used to check that the PO breakdown has no gaps or ordering p
 | P0.2 | Database roles, migrations, RLS, tenant-scoped transactions, tenant registry, idempotency store (FR-ORG-01 data layer, NFR-SEC-01). **Delivered** |
 | P0.3 | API runtime (error codes, validation, correlation IDs, logging with redaction); EN/ID i18n framework; company-timezone clock; job runtime †; **audit writer core** † with the classification catalog (FR-L10N-01, FR-L10N-03, FR-L10N-05, FR-AUD-01/02/06/07/08, NFR-MNT-01/02). SPA shell, tokens and typography were delivered in P0.1 |
 | P0.4 | Invitations, sign-in, sessions, password reset, MFA enrollment and recovery, Path T and Path P resets, tenant switcher, security email † (FR-IAM-01/02/05/06/07/09/10, FR-MFA-01…10, FR-NOTIF-01, FR-NOTIF-06) |
-| P0.5 | Roles and scopes including AZ-10, org structure (companies, branches, BUs, **warehouse records** †, Tax Business Locations, settings, numbering), tenant suspension †, support access †, **ownership transfer** (approved, DC-13/AI-01), audit views, retention and secret scan (FR-ORG-02…05, FR-ORG-07, FR-TEN-07, FR-IAM-03/04/08, FR-AUD-03/04/05/07/09, FR-NOTIF-07, FR-L10N-02, FR-L10N-04, FR-L10N-06…09) |
+| P0.5 | Roles and scopes including AZ-10, org structure (companies, branches, BUs, **warehouse records** †, Tax Business Locations, settings, numbering), tenant suspension †, support access †, **ownership transfer** (approved, DC-13/AI-01), audit views, retention and secret scan (FR-ORG-02…04, FR-ORG-07, FR-TEN-07, FR-IAM-03/04, FR-AUD-03/04/05/07/09, FR-NOTIF-07, FR-L10N-02, FR-L10N-04, FR-L10N-06…09) |
 | P1.1 | Items, categories, UoM and conversions, barcodes, item attribute lock, reason codes, company enablement (FR-MDM-01/02/03/07/09/10) |
 | P1.2 | Suppliers, customers, customer groups, price lists, payment terms, tax codes, versions and determination, **tax calculation engine** † (FR-SUP-01/02/03/05, FR-CUS-01/04, FR-MDM-04/05/06; FR-FIN-14 calculation core) |
 | P1.3 | Bins, warehouse operational settings, opening stock (FR-WHS-06 definitions, FR-INV-06) |
 | P1.4 | Posting engine, ledger, balances, stock issue, no negative stock, **posting calendar / period lock** † (FR-INV-01/02/03/10, FR-FIN-12) |
 | P1.5 | MWA valuation, back-dating guard, reversals, cost records, **stock and valuation cards** †, integrity replay (FR-INV-07, FR-INV-08, NFR-REL-04 inventory part) |
-| P1.6 | Transfers, bin moves †, stock count with freeze, adjustments, **approval engine core** †, approval notifications, reorder levels † (FR-WHS-02/06/08, FR-INV-04/05/09, FR-ORG-05 approval matrix use, FR-NOTIF-02) |
+| P1.6 | Transfers, bin moves †, stock count with freeze, adjustments, **approval engine core** †, approval notifications, reorder levels † (FR-WHS-02/06/08, FR-INV-04/05/09, FR-ORG-05 approval matrix and FR-IAM-08 approval limits (moved from P0.5, §8.5 Q-08), FR-NOTIF-02). The other FR-ORG-05 operational settings arrive with the documents that use them (Q-08) |
 | P2.1 | Purchase requests (FR-PUR-01) |
 | P2.2 | PR-to-PO conversion, POs, revisions, short-close, PR/PO approvals (FR-PUR-02/03/04/06) |
 | P2.3 | Goods receipt, partial receipt, over-receipt control, handheld receiving (FR-WHS-01, FR-PUR-05, FR-WHS-07 part) |
@@ -426,6 +428,30 @@ Recorded as given. They resolve [P0.4 report](phase-reports/P0.4-report.md) §8 
 
 Finding during the start-of-step check (2026-12-22): `npm run verify` without a database (`TEST_DATABASE_URL` unset) had failed since P0.2, because the migrations suite opened its admin connection in the `describe` body, which Vitest runs even for a skipped suite. Every recorded verify run used a database, so earlier evidence is unaffected. Fixed with the PO's permission in `f36febe` (test file only); verify now passes both without a database and with `REQUIRE_DB_TESTS=1`.
 
+### 8.5 PO decisions on the P0.5 plan (2026-12-22)
+
+The [P0.5 plan](phase-reports/P0.5-plan.md) is **APPROVED** with the answers below, recorded as given. The question IDs are those of the plan's §9.
+
+| ID | Decision |
+|---|---|
+| Q-01 | Yes. The P0.4 slice of 09 v0.3 is approved |
+| Q-02 | Yes. Gate E-3 is met by a Deliverable 10 slice per sub-step, approved at the start of each sub-step |
+| Q-03 | Yes. The P0.5 plan becomes the P0.5 section of Deliverable 12 |
+| Q-04 | The values in plan §4 are approved as proposed |
+| Q-05 | Option A now, option B as a deployment option. Condition: before bundling, verify the licence and size of the source and record the source, version and checksum. If the licence does not allow redistribution in a public repository, stop and offer alternatives |
+| Q-06 | TO (existing `privileged` memberships are mapped to Tenant Owner) |
+| Q-07 | Yes. BT-04 in its P0 form; the receipt form is re-run in P2.3 |
+| Q-08 | Yes, as recommended: FR-ORG-05 and FR-IAM-08 move out of P0.5 (the approval matrix and limits to P1.6, the other operational settings to the phases of their documents) |
+| Q-09 | Yes, as recommended: FR-ORG-01 and FR-ORG-04 are completed in P0.5e; the export part of BT-08 is tested in P4.3 |
+| Q-10 | Sole-Owner recovery is a documented runbook, not a feature |
+| Q-11 | Yes. L-7 and L-8 as proposed in plan §3.1 |
+| Q-12 | A platform procedure that records the previous address, built in P0.5e |
+| Q-13 | Yes, only in P0.5c (Mailpit in Compose and the matching CI Compose check) |
+| Q-14 | Report and approval per sub-step for P0.5a–f. For g–h and i–j, per group is allowed |
+| Q-15 | Push after each sub-step is approved. The PO pushes; the implementer does not |
+
+Effect on §7: FR-ORG-05 and FR-IAM-08 have left the P0.5 row; the approval matrix and limits are now in P1.6 (Q-08).
+
 ---
 
 ## 9. What Deliverable 12 will add
@@ -445,6 +471,7 @@ Finding during the start-of-step check (2026-12-22): `npm run verify` without a 
 
 | Version | Date | Summary |
 |---|---|---|
+| 1.8 | 2026-12-22 | PO approval of the P0.5 plan with answers Q-01…Q-15 (§8.5): 09 P0.4 slice approved, staged 10 slices (E-3), plan as the P0.5 section of 12 (E-5), P0.5 values approved (§2.4), corpus option A with a licence condition, FR-ORG-05/FR-IAM-08 moved to later phases, push after each approved sub-step by the PO |
 | 1.7 | 2026-12-22 | PO approvals: P0.4 COMPLETE; §2.4 P0.4 values approved (E-4 met for P0.4); PO decisions PD-06…PD-09 (§8.4); P0.5 authorized up to the plan only. Records the no-database verify finding and its fix. Phase order, earlier decisions and the PRD unchanged |
 | 1.6 | 2026-12-18 | Status: P0.4 implemented and reported, awaiting PO review. §2.4: P0.4 values listed as proposed for approval. No baseline change |
 | 1.5 | 2026-12-18 | PO approvals: P0.3 COMPLETE; P0.3 review decisions PD-01…PD-05 (§8.3). P0.4 authorized. Phase order and earlier decisions unchanged; PRD unchanged |
