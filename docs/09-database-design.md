@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | Document | Database Design: conventions, tenant isolation, roles, migrations, and the physical model per slice |
-| Version | 0.4 (P0.2 and P0.3 slices **approved** by the PO on 2026-12-18; P0.4 slice **approved** on 2026-12-22, [strategy §8.5](delivery-phase-strategy.md) Q-01; **P0.5a slice approved** on 2026-12-22 with decisions DB-14…DB-19, [strategy §8.6](delivery-phase-strategy.md)) |
+| Version | 0.5 (P0.2 and P0.3 slices **approved** by the PO on 2026-12-18; P0.4 slice **approved** on 2026-12-22, [strategy §8.5](delivery-phase-strategy.md) Q-01; P0.5a slice **approved** on 2026-12-22 with decisions DB-14…DB-19, [strategy §8.6](delivery-phase-strategy.md); **P0.5b slice written with the code** under strategy §8.7, decisions DB-20…DB-27 for PO approval with the [P0.5b report](phase-reports/P0.5b-report.md)) |
 | Date | 2026-12-22 |
 | Scope of this version | P0.2 slice: database roles, migration mechanism, tenant context, RLS, tenant registry, idempotency store (§5.1–5.2). P0.3 slice: audit records (§5.4), background-job schema (§5.5), data classification catalog and audit allow-lists (§10). P0.4 slice: identity context (§4.4), identities, memberships and sessions (§5.6), MFA factors and recovery codes (§5.7), rate limits (§5.8), the security audit trail and trusted client IP (§5.9). P0.5a slice (proposed): organization units (§5.10), role assignments and the backfill of `privileged` (§5.11), migration 0006, entity policies (§10.4), decisions DB-14…DB-19 and the decided DB-02/DB-10 (§11). Later slices are added as their phases are authorized |
 | Baseline | [08 System Architecture](08-system-architecture.md) §4.1, §5, §6.1, §9.1, §13.3 · [ADR-002](architecture-decisions/ADR-002-multi-tenant-isolation.md) · [ADR-003](architecture-decisions/ADR-003-data-access-and-authorization.md) · [ADR-009](architecture-decisions/ADR-009-backend-framework-and-data-access.md) · [ADR-011](architecture-decisions/ADR-011-decimal-arithmetic-and-time.md) |
@@ -98,7 +98,7 @@ Before a tenant is selected, a signed-in user must be able to list **their own**
 
 <a id="5-physical-model-p02-slice"></a>
 
-## 5. Physical model (P0.2, P0.3 and P0.4 slices; P0.5a proposed)
+## 5. Physical model (P0.2–P0.5b slices)
 
 ### 5.1 `tenancy.tenants` — tenant registry (global)
 
@@ -348,7 +348,7 @@ Success events commit in the same transaction as the change they record. Failure
 
 ### 5.10 `tenancy` — organization units (P0.5a)
 
-Requirement: FR-ORG-02 (structure), FR-ORG-07, BR-TEN-04, BR-TEN-08, BR-TEN-09, DC-05. Migration `0006_rbac_and_organization_units`. Management commands, company settings, numbering and Tax Business Locations arrive in P0.5b (DB-14 in §11).
+Requirement: FR-ORG-02 (structure), FR-ORG-07, BR-TEN-04, BR-TEN-08, BR-TEN-09, DC-05. Migration `0006_rbac_and_organization_units`. Management commands, company settings, numbering and Tax Business Locations arrive in P0.5b (DB-14 in §11; §5.12).
 
 All four tables are **tenant-owned** and follow §3 (T-1…T-6). Branches, business units and warehouses are **company-owned** (T-7): they carry `company_id`, and references to them are composite.
 
@@ -452,6 +452,48 @@ The dev seed is updated to create the TO through role assignments and to give DE
 - DB-16: FORCE on again for `iam.memberships`, `audit.audit_events` and `iam.role_assignments` after 0006; a failing step rolls back all of 0006 (FORCE still on, no new tables, no audit rows, runtime grant on `privileged` intact);
 - one Head Office per company, codes unique within their parent, audit records for every unit and assignment created.
 
+### 5.12 Organization management, company settings and numbering (P0.5b)
+
+Requirement: FR-ORG-02, FR-ORG-03, FR-ORG-07, FR-L10N-02, FR-L10N-04, FR-L10N-06…09, PRD §4.2a, SD-04, D-03. Migration `0007_organization_management`. Written with the code in one round (strategy §8.7); decisions DB-20…DB-27 in §11.
+
+**`tenancy.companies`: settings and identity** (new columns; all INTERNAL, FR-ORG-03: company identifiers are not personal data)
+
+| Column | Notes |
+|---|---|
+| `legal_name` text | Optional, 1–200 characters |
+| `npwp`, `legacy_npwp`, `nib` text | Optional. Stored **digits only**: the service removes spaces, dots, dashes and slashes, then checks the exact length from configuration (`src/tenancy/identifiers.ts`: NPWP 16, legacy NPWP 15, NIB 13). The database checks only `^[0-9]{1,32}$` (DB-21) |
+| `pkp` boolean, `pkp_effective_date` date | `companies_pkp_date`: `pkp = (pkp_effective_date is not null)` |
+| `base_currency` text | Default `IDR`; `^[A-Z]{3}$`, and the service accepts only ISO 4217 codes the runtime knows. Trigger `companies_base_currency_locked` (function `tenancy.guard_base_currency()`, `search_path = pg_catalog`, invoker) raises 23514 when it changes after `first_posted_at` is set (D-03, b-6). The service checks first and answers `409 BASE_CURRENCY_LOCKED`; the trigger is defense in depth and maps to the same code |
+| `locale` text | `id-ID` (default) or `en-US` (DB-22) |
+| `timezone` text | `Asia/Jakarta` (default), `Asia/Makassar`, `Asia/Jayapura`. "Today" for business dates follows it (FR-L10N-04) |
+| `fiscal_year_start_month` smallint | 1–12, default 1 |
+| `bu_mandatory` boolean | Default false. Changing it needs `tenant.settings.manage` as well (05) |
+| `first_posted_at` timestamptz | Null until the first posting. Set only by the posting service (P1.4); the runtime role has **no** UPDATE on it |
+| `version` integer | Optimistic concurrency (API-03). Every managed table below has it |
+
+**`tenancy.tax_business_locations`** (new; tenant-owned, company-owned, T-1…T-7). Columns: the common unit columns of §5.10, `company_id`, `nitku` (digits only, 22 checked by the service), `is_head_office`, `version`.
+
+| Constraint | Rule |
+|---|---|
+| `tax_business_locations_code_key` | Code unique per company |
+| `tax_business_locations_nitku_key` | `unique (tenant_id, nitku)`: one NITKU is one place of business. The first 16 digits must equal the company NPWP (FR-L10N-07); the service checks it and answers `NPWP_NITKU_MISMATCH` |
+| `tax_business_locations_one_head_office` | Partial unique index: at most one head-office location per company |
+| `tax_business_locations_company_ref_key` | `unique (tenant_id, company_id, id)`: target of the branch link |
+
+**Branches, business units, warehouses.** `branches` gains `timezone_override` (one of the three zones or null; display only, A-23, b-5) and `tax_location_id` with the composite FK `branches_tax_location_fkey (tenant_id, company_id, tax_location_id)`, so a branch can only link a location of its own company. Branch codes stay independent of NITKU (FR-L10N-09, b-4). All three gain `version`.
+
+**Numbering (SD-04).** `tenancy.numbering_settings` (PK `(tenant_id, company_id)`, `branch_segment`, `version`) and `tenancy.document_prefixes` (PK `(tenant_id, company_id, document_type)`, `prefix`). Prefix format `^[A-Z][A-Z0-9-]{0,9}$`; the 22 document types of SD-04 are a check constraint. `document_prefixes_prefix_key unique (tenant_id, company_id, prefix)` is **deferrable initially deferred**, so two prefixes can be swapped in one request; two types with one prefix would produce identical numbers (DB-23). The number sequences themselves arrive with the first numbered document (P1).
+
+A company gets its numbering row and the 22 default prefixes in the transaction that creates it (with its Head Office branch). Migration 0007 writes the same defaults for existing companies, as the owner, with FORCE switched off on `tenancy.companies` and on again in the same transaction (the DB-16 pattern). The backfill writes no audit records (DB-24).
+
+**RLS and grants.** The three new tables: RLS enabled and forced, the T-5 policy, `app_runtime` SELECT and INSERT. UPDATE is **column-limited** on all managed tables: never `tenant_id`, `id`, `company_id`, `branch_id`, `is_head_office`, `created_at` or `first_posted_at`. A warehouse therefore cannot move to another branch, and a head-office flag cannot move. No DELETE: units are deactivated.
+
+**Service rules (not constraints).** Deactivation: a branch with active warehouses, or the last active branch, is refused (`DEACTIVATION_BLOCKED`, b-1). A company is deactivated only when its warehouses, business units and tax locations are inactive and it has at most one active branch. That branch, and the head-office tax location of a company with an NPWP, are deactivated with it and come back when the company is reactivated (DB-25). A tax location linked to an active branch, or the head-office location of a company with an NPWP, cannot be deactivated. Children cannot be created or reactivated under an inactive parent (`INACTIVE_MASTER_RECORD`).
+
+**Concurrency.** These rules count siblings and children, so they need a lock wider than the row. The company row is the lock for its structure: status commands lock it `FOR UPDATE`; creates, tax-location links and NITKU edits lock it `FOR SHARE`. It is always locked before the unit, so the commands cannot deadlock each other. A settings update locks it `FOR UPDATE` as well, which keeps NPWP and NITKU consistent. Tested with concurrent requests (DB-27).
+
+**Verification (P0.5b, done; [report](phase-reports/P0.5b-report.md)):** conformance covers the three new tables; FORCE on again on `tenancy.companies` after 0007; existing companies get the 22 defaults; the trigger blocks a currency change after `first_posted_at`; the runtime cannot set `first_posted_at`. The service rules are tested through HTTP (`test/org-management.integration.test.ts`).
+
 ## 6. Roles and privileges
 
 ### 6.1 Roles
@@ -498,6 +540,7 @@ Migrations so far:
 | `0004_audit_events` | Schema `audit`; `audit.audit_events`, indexes, RLS, policies, grants, append-only triggers (P0.3) |
 | `0005_iam_authentication` | Schema `iam`; `iam.current_identity_id()`; identities, memberships (RLS), sessions, rotated refresh tokens, TOTP factors, recovery codes, rate limits; `audit.security_events` with append-only triggers; `audit.reject_mutation()` message names the table (P0.4) |
 | `0006_rbac_and_organization_units` (P0.5a) | `tenancy.companies`, `branches`, `business_units`, `warehouses`; `iam.role_assignments`; backfill of `privileged` memberships to TO; runtime UPDATE on `privileged` revoked (§5.10–5.11) |
+| `0007_organization_management` (P0.5b) | Company settings and identity columns, base-currency trigger; `tenancy.tax_business_locations`; branch time zone and tax location link; `version` on managed tables; `tenancy.numbering_settings`, `tenancy.document_prefixes` with defaults for existing companies; column-limited UPDATE grants (§5.12) |
 
 ## 8. Verification
 
@@ -593,8 +636,12 @@ Approved policy: strategy §2.4 (PO data-protection rules 1–10). Code: `apps/a
 | `iam.identity` (security events, P0.4) | — | `reason`, `method`, `state`, `sessions_revoked`, `codes_remaining`, `codes_issued`, `rehashed`, `limiter`: INTERNAL. `attempted_email`: RESTRICTED, masked (only for attempts on unknown accounts). Passwords, TOTP secrets and codes, recovery codes and session tokens are never passed to the writer; the integration test scans the stored rows for every such value issued in the run |
 | `tenancy.company`, `tenancy.branch`, `tenancy.business_unit`, `tenancy.warehouse` (P0.5a) | `code`, `name`, `status`, `address`, `company_id`, `branch_id`, `is_head_office`, `sellable`: INTERNAL | `reason`: INTERNAL |
 | `iam.role_assignment` (P0.5a) | `membership_id`, `role_code`, `scope_level`, `company_id`, `branch_id`, `warehouse_id`: INTERNAL | `reason`: INTERNAL |
+| `tenancy.company` (P0.5b additions) | `legal_name`, `npwp`, `legacy_npwp`, `pkp`, `pkp_effective_date`, `nib`, `base_currency`, `locale`, `timezone`, `fiscal_year_start_month`, `bu_mandatory`: INTERNAL (FR-ORG-03: company identifiers are not personal data) | — |
+| `tenancy.branch` (P0.5b additions) | `timezone_override`, `tax_location_id`: INTERNAL | `reason` (`company_deactivated`, `company_reactivated`): INTERNAL |
+| `tenancy.tax_business_location` (P0.5b) | `company_id`, `code`, `name`, `nitku`, `status`, `is_head_office`, `address`: INTERNAL | `reason`: INTERNAL |
+| `tenancy.numbering_settings` (P0.5b) | `branch_segment` and one field `prefix_<document type>` per SD-04 type: INTERNAL | — |
 
-Later modules add their policies (for example cost fields as CONFIDENTIAL, NPWP and bank accounts as RESTRICTED) in the phase that introduces the entity.
+Later modules add their policies (for example cost fields as CONFIDENTIAL; the NPWP or NIK of an individual and bank accounts as RESTRICTED) in the phase that introduces the entity. A company NPWP is INTERNAL (FR-ORG-03).
 
 ### 10.5 Log redaction
 
@@ -622,12 +669,21 @@ pino censors credential-named keys at the top level and one level down, `Authori
 | DB-17 | **Decided 2026-12-22: yes.** Tenants without a privileged membership have no Owner after the backfill. `LAST_OWNER` protects changes from P0.5c on; it does not repair such tenants. The dev seed gives DEMO-2 an Owner |
 | DB-18 | **Decided 2026-12-22: yes.** Revoke runtime UPDATE on `privileged` in 0006, before the column is dropped in P0.5c |
 | DB-19 | **Decided 2026-12-22: write one audit record per backfilled assignment, actor `system:migration`** (§5.11 step 5). Original proposal: the backfill writes no audit records: the migration is not a product operation, and writing to the FORCE-RLS, append-only `audit.audit_events` would need the same FORCE switch there. The count is reported by the migration and recorded in the P0.5a report. Alternative: one audit record per assignment with actor `system:migration` |
+| DB-20 | **P0.5b, proposed.** Company settings live on `tenancy.companies` (one row per company, one version), not in a key-value settings table: the set is fixed by FR-ORG-03 and each field has its own check |
+| DB-21 | **P0.5b, proposed.** Identifier lengths (NPWP 16, legacy 15, NITKU 22, NIB 13) are configuration in the service; the database checks digits and a bound only, so a DJP format change needs no migration (FR-L10N-06). The NIB length is to be re-checked against OSS |
+| DB-22 | **P0.5b, proposed.** Company locale is limited to `id-ID` and `en-US`, the two UI languages |
+| DB-23 | **P0.5b, proposed.** Prefixes are unique per company, deferrable so they can be swapped in one request |
+| DB-24 | **P0.5b, proposed.** The 0007 backfill of numbering defaults writes no audit records: they are configuration defaults, not a product operation, and only development data exists. New companies get them with an audit record `tenancy.numbering_settings.created` |
+| DB-25 | **P0.5b, proposed.** Deactivating a company also deactivates its last active branch (otherwise "≥ 1 active branch" would block every company deactivation) and, when it has an NPWP, its head-office tax location (which cannot be deactivated alone while the NPWP is set, and the NPWP cannot be removed while a location uses it). Reactivating the company brings both back. Each is audited on the unit with `reason` |
+| DB-27 | **P0.5b, proposed.** Per-company locking for structural changes (§5.12 Concurrency) instead of SERIALIZABLE transactions: no retry loop is needed, and only commands on the same company wait for each other |
+| DB-26 | **P0.5b, proposed.** PRD §4.3 and §12.6 make a head-office Tax Business Location mandatory for a company with an NPWP. P0.5b **shows** the gap (`taxSetup.headOfficeLocationMissing` in the settings read and a notice on the settings screen) instead of blocking the NPWP save, because the location's NITKU must start with the NPWP, so the NPWP has to be saved first. Once a head-office location exists it cannot be deactivated while the NPWP is set. Tax documents (P3) will refuse a company without one. Alternative: one command that saves the NPWP and the head-office location together |
 | DB-08 | Completed jobs are deleted by Graphile Worker; permanently failed jobs remain in `graphile_worker._private_jobs` until cleaned. A cleanup schedule (Graphile `cleanup` tasks) and an operator view belong to P4.5 operations |
 
 ## 12. Change log
 
 | Version | Date | Summary |
 |---|---|---|
+| 0.5 | 2026-12-22 | P0.5b slice, written with the code (strategy §8.7): company settings and identity, Tax Business Locations, branch time zone and tax location link, row versions, numbering (§5.12), migration 0007, entity policies (§10.4), concurrency rule, decisions DB-20…DB-27 |
 | 0.4.1 | 2026-12-22 | P0.5a implemented: §5.11 identity branch moved into `iam.is_own_membership()` (planner pre-evaluation, see §5.11); backfill audit change format matches the writer; P0.5a verification recorded |
 | 0.4 | 2026-12-22 | P0.4 slice approved (Q-01). P0.5a slice proposed: organization units (§5.10), `iam.role_assignments` and the backfill of `privileged` to TO (§5.11, Q-06), identity-context policy (§4.4), migration 0006 (§7), entity policies (§10.4), planned extensions (§9). DB-02 and DB-10 decided (Q-11); DB-09 updated; decisions DB-14…DB-19 for the PO. Approved 2026-12-22 with those decisions (DB-19: audit records with actor `system:migration`) |
 | 0.1 | 2026-12-18 | First slice for P0.2 (PO instruction "P0.2 Database & Multi-Tenant Foundation"): conventions, tenant-owned table pattern, tenant context, roles, migrations, `tenancy.tenants`, `kernel.idempotency_records` |

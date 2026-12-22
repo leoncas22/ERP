@@ -3,11 +3,11 @@
 | Field | Value |
 |---|---|
 | Document | API specification: conventions, and the endpoint contracts of each implementation sub-step |
-| Version | 0.1 (conventions as built in P0.3–P0.4; **P0.5a slice approved** on 2026-12-22 with API-01…API-05, [strategy §8.6](delivery-phase-strategy.md)) |
+| Version | 0.2 (conventions as built in P0.3–P0.4; P0.5a slice **approved** on 2026-12-22 with API-01…API-05, [strategy §8.6](delivery-phase-strategy.md); **P0.5b slice written with the code** under strategy §8.7, decisions API-06…API-12 for PO approval with the [P0.5b report](phase-reports/P0.5b-report.md)) |
 | Date | 2026-12-22 |
 | Staging | Written **in slices** (DC-14; PO decision Q-02 of 2026-12-22, [strategy §8.5](delivery-phase-strategy.md)). Each sub-step's slice is approved at the start of that sub-step and before its code. The full endpoint catalog for P0.5 is in [P0.5 plan §3.2](phase-reports/P0.5-plan.md) |
 | Baseline | [03 FRS](03-functional-requirements.md) §2 (exception catalog) · [05 role and permission matrix](05-role-permission-matrix.md) · [08](08-system-architecture.md) §6, §12.4 · [ADR-003](architecture-decisions/ADR-003-data-access-and-authorization.md) · [ADR-006](architecture-decisions/ADR-006-authentication-and-sessions.md) · [09](09-database-design.md) |
-| Implementation | `apps/api/src/app.ts`, `apps/api/src/kernel/errors.ts`, `apps/api/src/iam/routes.ts`, `apps/api/src/routes/` |
+| Implementation | `apps/api/src/app.ts`, `apps/api/src/kernel/errors.ts`, `apps/api/src/iam/routes.ts`, `apps/api/src/routes/`, `apps/api/src/tenancy/` |
 
 ---
 
@@ -35,7 +35,7 @@
 - Permission codes are those of 05 §3. Each endpoint below names the permission it requires. "Membership" means an ACTIVE membership in the session's tenant and no permission code.
 - Responses that describe the caller's permissions are **hints for the UI only**; the server never trusts them back.
 
-### 1.2 Conventions for later slices (approved, API-03; from P0.5b)
+### 1.2 Conventions for lists and commands (approved, API-03; applied from P0.5b, §4)
 
 | Topic | Proposal |
 |---|---|
@@ -232,7 +232,98 @@ No new code. Used: `UNAUTHENTICATED` 401, `MFA_ENROLLMENT_REQUIRED` 403, `TENANT
 - The 05 matrix test (API-04).
 - A route-table test listing the exact routes, as in P0.4.
 
-## 4. Decisions
+## 4. P0.5b slice
+
+Scope: [P0.5 plan §5 P0.5b](phase-reports/P0.5-plan.md) (b-1…b-9); schema [09 §5.12](09-database-design.md). Written with the code in one round (strategy §8.7); decisions API-06…API-12 in §5. Implementation: `apps/api/src/tenancy/org-routes.ts` (reads), `org-admin-routes.ts` (commands), `route-support.ts`, `management.ts`.
+
+### 4.1 Endpoints
+
+`{r}` is one of `companies`, `branches`, `business-units`, `warehouses`, `tax-locations`. `ORG` = `tenant.org.manage` (05: TO, TA; tenant scope).
+
+| Method and path | Permission | Success |
+|---|---|---|
+| `GET /api/v1/org/{r}` | Membership; items filtered by scope (API-01 rule) | `200` list |
+| `GET /api/v1/org/{r}/{id}` | Membership; out of scope → `404` | `200` |
+| `POST /api/v1/org/{r}` + `Idempotency-Key` | `ORG` on the parent (tenant for a company) | `201` the created unit |
+| `PATCH /api/v1/org/{r}/{id}` | `ORG` on the unit | `200` the unit |
+| `POST /api/v1/org/{r}/{id}/deactivate`, `…/reactivate`, body `{ "version" }` | `ORG` on the unit | `200` the unit |
+| `GET /api/v1/org/companies/{id}/settings` | Membership covering the company (API-09) | `200` |
+| `PATCH /api/v1/org/companies/{id}/settings` | `ORG`; changing `buMandatory` also needs `tenant.settings.manage` | `200` settings |
+| `GET /api/v1/org/companies/{id}/numbering` | Membership covering the company | `200` |
+| `PATCH /api/v1/org/companies/{id}/numbering` | `tenant.numbering.manage` on the company | `200` numbering |
+
+The P0.5a reads (`/org/units`, single company, branch and warehouse) are unchanged except that single reads now include `version`, and branches `timezoneOverride`, `effectiveTimezone` and `taxLocationId`.
+
+### 4.2 Lists (API-03)
+
+Query: `limit` (1–200, default 50), `cursor`, `status` (`ACTIVE` or `INACTIVE`), `companyId`, `branchId` (warehouses). Unknown parameters: `422`. Order: `code`, then `id` (code-point order), across companies. Response `{ "items": [...], "nextCursor": string | null }`. The cursor is opaque (base64url of the last code and id); a malformed or forged cursor answers `400 REQUEST_ERROR` (`cursor` `invalid_format`). Filtering by a company of another tenant returns an empty list, never an error.
+
+### 4.3 Request bodies
+
+All bodies are strict: an unknown field (for example `tenantId`, or `branchId` on a warehouse update) answers `422` with `unrecognized_keys`.
+
+| Resource | Create | Update (`version` required, every other field optional) |
+|---|---|---|
+| Company | `code`, `name`, `address?` | `code`, `name`, `address` |
+| Branch | `companyId`, `code`, `name`, `address?`, `timezoneOverride?`, `taxLocationId?` | the same without `companyId` |
+| Business unit | `companyId`, `code`, `name`, `address?` | `code`, `name`, `address` |
+| Warehouse | `branchId`, `code`, `name`, `address?`, `sellable?` (default true) | `code`, `name`, `address`, `sellable`. The branch never changes (BR-TEN-08, b-2) |
+| Tax location | `companyId`, `code`, `name`, `nitku`, `address?`, `isHeadOffice?` | `code`, `name`, `nitku`, `address` |
+| Settings | — | `legalName`, `npwp`, `legacyNpwp`, `pkp`, `pkpEffectiveDate` (`YYYY-MM-DD`), `nib`, `baseCurrency`, `locale` (`id-ID`, `en-US`), `timezone`, `fiscalYearStartMonth` (1–12), `buMandatory` |
+| Numbering | — | `branchSegment`, `prefixes` (object: document type → prefix; only the changed types) |
+
+Codes `^[A-Z0-9-]{2,20}$`; names 1–120 after trimming; addresses ≤ 500 or null. Identifiers may be typed with spaces, dots, dashes or slashes; they are stored digits only. A value equal to the stored one changes nothing and does not bump `version`.
+
+### 4.4 Read shapes
+
+- Unit: `id`, `code`, `name`, `status`, `address`, `version`, `createdAt`, `updatedAt`, and per kind `companyId`, `branchId`, `isHeadOffice`, `sellable`, `timezoneOverride`, `effectiveTimezone` (the override, else the company zone; display only), `taxLocationId`, `nitku`.
+- Settings: the fields of §4.3 plus `companyId`, `baseCurrencyLocked`, `today` (the date in the company zone, FR-L10N-04), `taxSetup.headOfficeLocationMissing` (09 DB-26), `version`, `updatedAt`.
+- Numbering: `companyId`, `branchSegment`, `prefixes` (all 22 SD-04 types), `version`, `updatedAt`.
+
+### 4.5 Rules and their errors
+
+| Rule | Answer |
+|---|---|
+| Missing or malformed `Idempotency-Key` on a create | `400 REQUEST_ERROR` (`Idempotency-Key` `required` / `invalid_format`) |
+| Same key, different body (per identity) | `409 IDEMPOTENCY_KEY_REUSED` (new code, EN and ID) |
+| Same key and body | The first response replayed, same status (API-07). A create that failed leaves the key unused |
+| `version` differs from the stored one | `409 STALE_VERSION` |
+| Code already used in the parent; NITKU already used in the tenant; second head-office location; duplicate prefix | `422 VALIDATION_FAILED` with the field and `duplicate` |
+| Wrong identifier length or non-digits | `422 IDENTIFIER_FORMAT_INVALID` (b-3: 15 digits in `npwp`) |
+| NITKU not starting with the company NPWP; NPWP change or removal that would orphan a location | `422 NPWP_NITKU_MISMATCH` |
+| Tax location before the company has an NPWP | `422 VALIDATION_FAILED` (`nitku` `npwp_required`) |
+| `pkp` true without `pkpEffectiveDate` | `422 VALIDATION_FAILED` (`pkpEffectiveDate` `required`); `pkp` false clears the date |
+| Unknown currency | `422 VALIDATION_FAILED` (`baseCurrency` `invalid_value`) |
+| Currency change after the first posting | `409 BASE_CURRENCY_LOCKED` (b-6) |
+| Branch links a location of another company | `422 CROSS_COMPANY_REFERENCE` |
+| Create, link or reactivate under an inactive parent or location | `422 INACTIVE_MASTER_RECORD` |
+| Deactivate the last active branch; a branch with active warehouses; a company with active children; a location in use or the head-office location while an NPWP is set | `409 DEACTIVATION_BLOCKED`, field `branches`, `warehouses`, `businessUnits` or `taxLocations` with `last_active_branch`, `active_children`, `in_use` or `head_office_tax_location` |
+| Deactivate an inactive unit, reactivate an active one | `409 INVALID_STATUS_TRANSITION` |
+| Concurrent structural changes in one company | Serialized by the company lock (09 §5.12); the later request sees the earlier one's result, for example `409 DEACTIVATION_BLOCKED` |
+| Suspended tenant | `403 TENANT_SUSPENDED` (API-10) |
+
+### 4.6 Authorization order and denied commands
+
+1. Session (`401` before the body is read: an anonymous caller learns nothing from validation).
+2. CSRF (§1).
+3. Body and path validation (`400`, `422`): they depend on the request only, never on stored data.
+4. Tenant transaction; suspended tenant (`403`).
+5. Idempotency claim (creates).
+6. Target or parent loaded; **not covered by the caller's scope → `404 NOT_FOUND`**, recorded as `authz.target_not_found` exactly as a denied read (API-02, API-11).
+7. Covered but permission missing → `403 FORBIDDEN`.
+8. Business rules (§4.5), write, audit, commit.
+
+### 4.7 Audit actions (b-7)
+
+Every successful command writes one audit record in the same transaction, actor = the identity, `company_id` = the unit's company, only changed fields `{ before, after }` (09 §10):
+
+`tenancy.<entity>.created`, `.updated`, `.deactivated`, `.reactivated` for `company`, `branch`, `business_unit`, `warehouse`, `tax_business_location`; `tenancy.company.settings_updated`; `tenancy.numbering_settings.created` (with a new company) and `.updated` (fields `branch_segment` and `prefix_<type>`). A branch or head-office tax location deactivated or reactivated with its company carries `metadata.reason` `company_deactivated` / `company_reactivated` (09 DB-25).
+
+### 4.8 Tests (P0.5b, done)
+
+`test/org-management.integration.test.ts` (25 tests, real PostgreSQL through HTTP, including two concurrency tests), `test/org-settings.test.ts` (13 unit tests), `test/routes.test.ts` (route set; `401` before validation on every organization route; CSRF), conformance in `tenant-isolation.integration.test.ts`, migration tests for 0007. The permission matrix test runs every write action for TO, TA, CM, PUR, SAL, FIN, WH, AUD, AUDX and a member without a role, and derives the expected `2xx`, `403` or `404` from the policy engine fed the same assignments.
+
+## 5. Decisions
 
 All approved by the PO on 2026-12-22 (API-05 with the EN names for the EN locale).
 
@@ -244,9 +335,22 @@ All approved by the PO on 2026-12-22 (API-05 with the EN names for the EN locale
 | API-04 | Encode the whole 05 catalog now, with markers A and ○, and test every cell |
 | API-05 | Indonesian role names (§3.5) |
 
-## 5. Change log
+P0.5b decisions, proposed with the [P0.5b report](phase-reports/P0.5b-report.md):
+
+| ID | Item |
+|---|---|
+| API-06 | Command order of §4.6: session first, then body validation, then scope (`404`) and permission (`403`) |
+| API-07 | An idempotent replay returns the stored response without re-checking permissions: the key belongs to the identity that made the first request, and the replay changes nothing |
+| API-08 | `POST …/{id}/reactivate` is added next to `…/deactivate`, so a mistaken deactivation can be undone without support |
+| API-09 | Settings and numbering reads follow the API-01 visibility rule (membership covering the company), with no 05 permission; company identifiers are INTERNAL (FR-ORG-03) |
+| API-10 | Only `SUSPENDED` tenants refuse commands. `PROVISIONED` tenants accept them, because onboarding (P0.5c/e) has not yet moved any tenant to `ACTIVE` |
+| API-11 | Denied commands (`404`) are recorded as `authz.target_not_found` like denied reads (API-02) |
+| API-12 | Changing `buMandatory` needs `tenant.settings.manage` in addition to `tenant.org.manage` (05 lists the BU-mandatory flag under settings) |
+
+## 6. Change log
 
 | Version | Date | Summary |
 |---|---|---|
+| 0.2 | 2026-12-22 | P0.5b slice, written with the code (strategy §8.7): organization management endpoints, lists, bodies, rules and errors, authorization order, audit actions (§4); decisions API-06…API-12. `IDEMPOTENCY_KEY_REUSED` added |
 | 0.1.1 | 2026-12-22 | P0.5a implemented: ordering of `assignments`, permission codes and units made explicit; denied-read target types and the malformed-id case stated |
 | 0.1 | 2026-12-22 | First version (PO decision Q-02): conventions as built in P0.3–P0.4, authorization conventions, proposed conventions for later slices, the as-built endpoint index, and the P0.5a slice (`/me/permissions`, `/roles`, organization-unit reads). Decisions API-01…API-05, approved by the PO the same day |
