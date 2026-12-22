@@ -7,7 +7,7 @@ export const en = {
     primaryNavigation: 'Primary',
     mainNavigation: 'Main navigation',
     laterPhases: 'Later phases',
-    footer: 'v{{version}} · Foundation (P0.5a)',
+    footer: 'v{{version}} · Foundation (P0.5b)',
   },
   nav: {
     systemStatus: 'System status',
@@ -232,7 +232,7 @@ export const en = {
       fiscalYearStartMonth: 'Fiscal year starts in',
       buMandatory: 'Business unit required on documents',
     },
-    today: 'Today for this company: {{date}} ({{zone}})',
+    today: 'Today for this company: {{date}}, {{zone}}',
     headOfficeLocationMissing:
       'This company has an NPWP but no head office Tax Business Location. Add one under Tax locations.',
     saved: 'Saved.',

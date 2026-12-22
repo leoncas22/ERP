@@ -92,6 +92,8 @@ export const id: Catalog = {
     active_children: 'Masih ada unit aktif di bawahnya.',
     last_active_branch: 'Perusahaan harus memiliki minimal satu cabang aktif.',
     in_use: 'Masih ada cabang aktif yang terhubung.',
+    npwp_mismatch:
+      '16 digit pertama setiap NITKU harus NPWP perusahaan. Nilai ini melanggar aturan itu.',
     head_office_tax_location:
       'Lokasi pajak kantor pusat wajib ada selama perusahaan memiliki NPWP.',
   },

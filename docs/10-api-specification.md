@@ -290,7 +290,7 @@ Codes `^[A-Z0-9-]{2,20}$`; names 1–120 after trimming; addresses ≤ 500 or nu
 | `version` differs from the stored one | `409 STALE_VERSION` |
 | Code already used in the parent; NITKU already used in the tenant; second head-office location; duplicate prefix | `422 VALIDATION_FAILED` with the field and `duplicate` |
 | Wrong identifier length or non-digits | `422 IDENTIFIER_FORMAT_INVALID` (b-3: 15 digits in `npwp`) |
-| NITKU not starting with the company NPWP; NPWP change or removal that would orphan a location | `422 NPWP_NITKU_MISMATCH` |
+| NITKU not starting with the company NPWP; NPWP change or removal that would orphan a location | `422 NPWP_NITKU_MISMATCH`, field `nitku` or `npwp` with `npwp_mismatch` |
 | Tax location before the company has an NPWP | `422 VALIDATION_FAILED` (`nitku` `npwp_required`) |
 | `pkp` true without `pkpEffectiveDate` | `422 VALIDATION_FAILED` (`pkpEffectiveDate` `required`); `pkp` false clears the date |
 | Unknown currency | `422 VALIDATION_FAILED` (`baseCurrency` `invalid_value`) |

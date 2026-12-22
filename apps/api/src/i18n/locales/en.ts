@@ -88,6 +88,8 @@ export const en = {
     active_children: 'Active units still belong to it.',
     last_active_branch: 'A company needs at least one active branch.',
     in_use: 'Active branches are still linked to it.',
+    npwp_mismatch:
+      'The first 16 digits of every NITKU must be the company NPWP. This value breaks that.',
     head_office_tax_location:
       'The head-office tax location is required while the company has an NPWP.',
   },

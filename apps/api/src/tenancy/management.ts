@@ -476,7 +476,7 @@ export async function updateSettings(
       .execute();
     const npwpNext = changes.npwp;
     if (locations.some((l) => npwpNext === null || !nitkuMatchesNpwp(l.nitku, npwpNext))) {
-      throw fail('NPWP_NITKU_MISMATCH', 'npwp', 'invalid_value');
+      throw fail('NPWP_NITKU_MISMATCH', 'npwp', 'npwp_mismatch');
     }
   }
 
@@ -825,7 +825,7 @@ function nitkuFor(company: Company, raw: string): string {
   if (v === null || v === undefined) throw fail('VALIDATION_FAILED', 'nitku', 'required');
   if (company.npwp === null) throw fail('VALIDATION_FAILED', 'nitku', 'npwp_required');
   if (!nitkuMatchesNpwp(v, company.npwp))
-    throw fail('NPWP_NITKU_MISMATCH', 'nitku', 'invalid_value');
+    throw fail('NPWP_NITKU_MISMATCH', 'nitku', 'npwp_mismatch');
   return v;
 }
 

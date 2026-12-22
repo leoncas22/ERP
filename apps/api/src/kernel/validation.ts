@@ -32,6 +32,7 @@ export const VALIDATION_CODES = [
   'last_active_branch',
   'in_use',
   'head_office_tax_location',
+  'npwp_mismatch',
 ] as const;
 export type ValidationCode = (typeof VALIDATION_CODES)[number];
 

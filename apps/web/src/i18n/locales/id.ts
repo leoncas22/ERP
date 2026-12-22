@@ -9,7 +9,7 @@ export const id: Catalog = {
     primaryNavigation: 'Utama',
     mainNavigation: 'Navigasi utama',
     laterPhases: 'Fase berikutnya',
-    footer: 'v{{version}} · Fondasi (P0.5a)',
+    footer: 'v{{version}} · Fondasi (P0.5b)',
   },
   nav: {
     systemStatus: 'Status sistem',
@@ -237,7 +237,7 @@ export const id: Catalog = {
       fiscalYearStartMonth: 'Tahun buku dimulai pada',
       buMandatory: 'Unit bisnis wajib di dokumen',
     },
-    today: 'Hari ini untuk perusahaan ini: {{date}} ({{zone}})',
+    today: 'Hari ini untuk perusahaan ini: {{date}}, {{zone}}',
     headOfficeLocationMissing:
       'Perusahaan ini punya NPWP tetapi belum punya Tempat Kegiatan Usaha kantor pusat. Tambahkan di Lokasi pajak.',
     saved: 'Tersimpan.',
