@@ -12,6 +12,8 @@ import type { DatabaseProbe } from './db.js';
 import type { Database } from './db/schema.js';
 import { registerRequestSecurity } from './iam/http-security.js';
 import { authRoutes } from './iam/routes.js';
+import { rbacRoutes } from './iam/rbac-routes.js';
+import { orgRoutes } from './tenancy/org-routes.js';
 import type { AuthService } from './iam/service.js';
 import { createTranslator, type Language, resolveLanguage } from './i18n/index.js';
 import { AppError, type ErrorCode } from './kernel/errors.js';
@@ -113,6 +115,8 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       if (deps.auth) {
         void api.register((scoped, _o, next) => {
           authRoutes(scoped, { auth: deps.auth!.service, db: deps.auth!.db, now: deps.auth!.now });
+          rbacRoutes(scoped, { auth: deps.auth!.service, db: deps.auth!.db });
+          orgRoutes(scoped, { auth: deps.auth!.service, db: deps.auth!.db });
           next();
         });
       }

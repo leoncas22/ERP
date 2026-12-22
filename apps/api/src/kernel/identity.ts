@@ -7,6 +7,10 @@
 export const SERVICE_IDENTITIES = {
   /** Background jobs executed by the Graphile Worker runtime. */
   jobRuntime: 'system:job-runtime',
+  /** Data changes made by a migration (0006 backfill, written in SQL with this id). */
+  migration: 'system:migration',
+  /** The development seed (never runs in production). */
+  devSeed: 'system:dev-seed',
 } as const;
 
 export type ServiceIdentity = (typeof SERVICE_IDENTITIES)[keyof typeof SERVICE_IDENTITIES];

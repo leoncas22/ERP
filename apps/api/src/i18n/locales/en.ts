@@ -80,5 +80,18 @@ export const en = {
     password_compromised: 'This password is too common or predictable. Choose another one.',
     password_contains_email: 'The password must not contain your email name.',
     password_unchanged: 'The new password must be different from the current one.',
+    scope_not_allowed: 'This role cannot be assigned at that scope level.',
+  },
+  /** Predefined role names (05 §2; 10 §3.5, API-05). */
+  roles: {
+    TO: 'Tenant Owner',
+    TA: 'Tenant Administrator',
+    CM: 'Company Manager',
+    PUR: 'Purchasing Staff',
+    WH: 'Warehouse Staff',
+    SAL: 'Sales Staff',
+    FIN: 'Finance Staff',
+    AUD: 'Auditor / Read-only',
+    AUDX: 'Auditor with Export',
   },
 } as const;

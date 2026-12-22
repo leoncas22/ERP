@@ -27,6 +27,7 @@ import {
   verifyAgainstDummy,
   verifyPassword,
 } from './password.js';
+import { MFA_REQUIRED_ROLES } from './permissions.js';
 import type { RateLimitName } from './policy.js';
 import type { AttemptLimiter } from './rate-limit.js';
 import {
@@ -48,7 +49,7 @@ import { newTotpSecret, totpSecretBase32, totpUri, verifyTotp } from './totp.js'
  *
  *   password ok ──► MFA_PENDING ──(TOTP)──────────────► AUTHENTICATED
  *            │                 └─(recovery code)─► MFA_REENROLLMENT_REQUIRED ─(new TOTP)─┐
- *            ├──► MFA_ENROLLMENT_REQUIRED (privileged, not enrolled) ─(TOTP enrolled)───┤
+ *            ├──► MFA_ENROLLMENT_REQUIRED (TO/TA, not enrolled) ─(TOTP enrolled)────────┤
  *            └──► AUTHENTICATED (no factor, not required)                               ▼
  *                                                                               AUTHENTICATED
  *
@@ -822,15 +823,20 @@ export class AuthService {
   }
 
   /**
-   * IAM-06: MFA is mandatory for Tenant Owners and Administrators (privileged memberships).
-   * Must run inside withIdentityTransaction: the RLS policy shows only the identity's own rows.
+   * IAM-06: MFA is mandatory for Tenant Owners and Administrators: an ACTIVE membership with a
+   * TO or TA assignment in any tenant (09 §5.11; replaces the interim `privileged` flag).
+   * Must run inside withIdentityTransaction: RLS shows only the identity's own memberships and
+   * the assignments of those memberships.
    */
   private async mfaRequired(tx: Transaction<Database>): Promise<boolean> {
     const m = await tx
-      .selectFrom('iam.memberships')
-      .select('id')
-      .where('status', '=', 'ACTIVE')
-      .where('privileged', '=', true)
+      .selectFrom('iam.role_assignments as r')
+      .innerJoin('iam.memberships as m', (j) =>
+        j.onRef('m.tenant_id', '=', 'r.tenant_id').onRef('m.id', '=', 'r.membership_id'),
+      )
+      .select('r.id')
+      .where('m.status', '=', 'ACTIVE')
+      .where('r.role_code', 'in', [...MFA_REQUIRED_ROLES])
       .executeTakeFirst();
     return m !== undefined;
   }

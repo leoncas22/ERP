@@ -568,9 +568,15 @@ describe.skipIf(!it_db)('tenant isolation (real PostgreSQL, app_runtime role)', 
       expect(r.rows.map((t) => t.table)).toEqual(
         expect.arrayContaining([
           'audit.audit_events',
+          'iam.memberships',
+          'iam.role_assignments',
           'kernel.idempotency_records',
           'rls_probe.children',
           'rls_probe.parents',
+          'tenancy.branches',
+          'tenancy.business_units',
+          'tenancy.companies',
+          'tenancy.warehouses',
         ]),
       );
       for (const t of r.rows) {

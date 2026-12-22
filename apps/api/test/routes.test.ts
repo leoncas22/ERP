@@ -8,7 +8,7 @@ import { createMemoryLimiter } from '../src/iam/rate-limit.js';
 import { AuthService } from '../src/iam/service.js';
 
 /**
- * HTTP surface (P0.2 → P0.4). No route lets a client create or choose a tenant context: the
+ * HTTP surface (P0.2 → P0.5a). No route lets a client create or choose a tenant context: the
  * only tenant selector (`POST /auth/tenant`) needs an authenticated session and is checked
  * against that identity's memberships (BR-TEN-02). Requests without a session never reach a
  * database path (the fake database below throws if touched).
@@ -22,7 +22,7 @@ function routePaths(tree: string): string[] {
   const stack: { indent: number; path: string }[] = [];
   const out: string[] = [];
   for (const line of tree.split('\n')) {
-    const m = /^([\s│├└─]*)([\w/.-]+)\s\(/.exec(line);
+    const m = /^([\s│├└─]*)([\w/.:-]+)\s\(/.exec(line);
     if (!m) continue;
     const indent = m[1]!.length;
     while (stack.length && stack[stack.length - 1]!.indent >= indent) stack.pop();
@@ -56,8 +56,8 @@ function app(withAuth = true) {
   });
 }
 
-describe('HTTP surface in P0.4', () => {
-  it('registers only health, readiness, authentication and the current-tenant read', async () => {
+describe('HTTP surface in P0.5a', () => {
+  it('registers only health, readiness, authentication, and the read-only tenant, RBAC and organization routes', async () => {
     const a = app();
     await a.ready();
     const routes = a.printRoutes({ commonPrefix: false });
@@ -80,8 +80,33 @@ describe('HTTP surface in P0.4', () => {
         '/api/v1/auth/tenant',
         '/api/v1/auth/preferences',
         '/api/v1/tenant',
+        '/api/v1/me/permissions',
+        '/api/v1/roles',
+        '/api/v1/org/units',
+        '/api/v1/org/companies/:id',
+        '/api/v1/org/branches/:id',
+        '/api/v1/org/warehouses/:id',
       ]),
     );
+  });
+
+  it('every P0.5a route is read-only and requires a session before any database access', async () => {
+    const a = app();
+    const forged = '00000000-0000-4000-8000-000000000000';
+    for (const url of [
+      '/api/v1/me/permissions',
+      '/api/v1/roles',
+      '/api/v1/org/units',
+      `/api/v1/org/companies/${forged}`,
+      `/api/v1/org/branches/${forged}`,
+      `/api/v1/org/warehouses/${forged}`,
+    ]) {
+      const read = await a.inject({ url, headers: { 'x-tenant-id': forged } });
+      expect(read.statusCode, url).toBe(401);
+      const write = await a.inject({ method: 'POST', url, headers: SAME_ORIGIN, payload: {} });
+      expect(write.statusCode, url).toBe(404);
+    }
+    await a.close();
   });
 
   it('without authentication wiring only health and readiness exist', async () => {

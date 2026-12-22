@@ -63,6 +63,12 @@ export function requestMeta(req: FastifyRequest): RequestMeta {
   };
 }
 
+/** The request's server-side session, or 401 (set by the auth onRequest hook). */
+export function requireSession(req: FastifyRequest): ActiveSession {
+  if (!req.authSession) throw new AppError('UNAUTHENTICATED');
+  return req.authSession;
+}
+
 const Code = z.object({ code: z.string().min(1).max(64) }).strict();
 const SignIn = z
   .object({
@@ -104,11 +110,6 @@ export function authRoutes(app: FastifyInstance, opts: AuthRouteOptions): void {
     void reply.header('cache-control', 'no-store');
     req.authSession = await auth.authenticate(req.cookies[ACCESS_COOKIE]);
   });
-
-  const requireSession = (req: FastifyRequest): ActiveSession => {
-    if (!req.authSession) throw new AppError('UNAUTHENTICATED');
-    return req.authSession;
-  };
 
   app.post('/auth/sign-in', async (req, reply) => {
     const body = parseInput(SignIn, req.body);

@@ -84,5 +84,18 @@ export const id: Catalog = {
     password_compromised: 'Kata sandi ini terlalu umum atau mudah ditebak. Pilih yang lain.',
     password_contains_email: 'Kata sandi tidak boleh memuat nama email Anda.',
     password_unchanged: 'Kata sandi baru harus berbeda dari kata sandi saat ini.',
+    scope_not_allowed: 'Peran ini tidak dapat diberikan pada tingkat cakupan tersebut.',
+  },
+  /** Predefined role names (05 §2; 10 §3.5, API-05). */
+  roles: {
+    TO: 'Pemilik Organisasi',
+    TA: 'Administrator Organisasi',
+    CM: 'Manajer Perusahaan',
+    PUR: 'Staf Pembelian',
+    WH: 'Staf Gudang',
+    SAL: 'Staf Penjualan',
+    FIN: 'Staf Keuangan',
+    AUD: 'Auditor (hanya baca)',
+    AUDX: 'Auditor dengan Ekspor',
   },
 };

@@ -11,10 +11,12 @@ import { parseKeyring } from '../src/iam/crypto.js';
 import { hashPassword } from '../src/iam/password.js';
 import { RATE_LIMITS, SESSION_POLICY } from '../src/iam/policy.js';
 import { createPostgresLimiter } from '../src/iam/rate-limit.js';
+import { assignRole } from '../src/iam/role-assignments.js';
 import { ACCESS_COOKIE, REFRESH_COOKIE, REFRESH_PATH } from '../src/iam/routes.js';
 import { AuthService } from '../src/iam/service.js';
 import { REFRESH_REUSE_GRACE_MS } from '../src/iam/sessions.js';
 import { totpCodeAt } from '../src/iam/totp.js';
+import { SERVICE_IDENTITIES, serviceActor } from '../src/kernel/identity.js';
 import { provisionTenant } from '../src/tenancy/tenant-registry.js';
 import { Browser, errorCode, SAME_ORIGIN, setCookies, TEST_ORIGIN } from './support/browser.js';
 import { integrationDb, pgFailure } from './support/integration.js';
@@ -52,11 +54,30 @@ describe.skipIf(!it_db)('authentication, sessions and MFA (real PostgreSQL)', ()
       .returning('id')
       .executeTakeFirstOrThrow();
     for (const t of opts.memberOf ?? [tenantA]) {
-      await withTenantTransaction(runtime, establishTenantContext(t, 'internal-harness'), (tx) =>
-        tx
-          .insertInto('iam.memberships')
-          .values({ identity_id: row.id, privileged: opts.privileged ?? false })
-          .execute(),
+      // "privileged" = a Tenant Owner assignment (P0.5a; the interim flag is no longer read).
+      await withTenantTransaction(
+        runtime,
+        establishTenantContext(t, 'internal-harness'),
+        async (tx) => {
+          const m = await tx
+            .insertInto('iam.memberships')
+            .values({ identity_id: row.id })
+            .returning('id')
+            .executeTakeFirstOrThrow();
+          if (opts.privileged) {
+            await assignRole(
+              tx,
+              serviceActor(SERVICE_IDENTITIES.devSeed),
+              { correlationId: 'test-harness-01' },
+              {
+                membershipId: m.id,
+                role: 'TO',
+                scope: { level: 'T' },
+                createdBy: null,
+              },
+            );
+          }
+        },
       );
     }
     return { id: row.id, email };

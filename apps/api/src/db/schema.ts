@@ -80,7 +80,7 @@ export interface MembershipsTable {
   id: Generated<string>;
   identity_id: string;
   status: Generated<MembershipStatus>;
-  privileged: Generated<boolean>;
+  // `privileged` (interim, P0.4) is no longer read or written since 0006; dropped in P0.5c.
   created_at: Generated<Date>;
   updated_at: Generated<Date>;
 }
@@ -152,6 +152,52 @@ export interface SecurityEventsTable {
   metadata: ColumnType<unknown, string, never>;
 }
 
+export type OrgUnitStatus = 'ACTIVE' | 'INACTIVE';
+
+interface OrgUnitColumns {
+  tenant_id: Generated<string>;
+  id: Generated<string>;
+  code: string;
+  name: string;
+  status: Generated<OrgUnitStatus>;
+  address: ColumnType<string | null, string | null | undefined, string | null>;
+  created_at: Generated<Date>;
+  updated_at: Generated<Date>;
+}
+
+export type CompaniesTable = OrgUnitColumns;
+
+export interface BranchesTable extends OrgUnitColumns {
+  company_id: string;
+  is_head_office: Generated<boolean>;
+}
+
+export interface BusinessUnitsTable extends OrgUnitColumns {
+  company_id: string;
+}
+
+export interface WarehousesTable extends OrgUnitColumns {
+  company_id: string;
+  branch_id: string;
+  sellable: Generated<boolean>;
+}
+
+export type RoleCode = 'TO' | 'TA' | 'CM' | 'PUR' | 'WH' | 'SAL' | 'FIN' | 'AUD' | 'AUDX';
+export type ScopeLevelCode = 'T' | 'C' | 'B' | 'W';
+
+export interface RoleAssignmentsTable {
+  tenant_id: Generated<string>;
+  id: Generated<string>;
+  membership_id: string;
+  role_code: RoleCode;
+  scope_level: ScopeLevelCode;
+  company_id: string | null;
+  branch_id: string | null;
+  warehouse_id: string | null;
+  created_at: Generated<Date>;
+  created_by: string | null;
+}
+
 export interface Database {
   'tenancy.tenants': TenantsTable;
   'kernel.idempotency_records': IdempotencyRecordsTable;
@@ -163,4 +209,9 @@ export interface Database {
   'iam.totp_factors': TotpFactorsTable;
   'iam.recovery_codes': RecoveryCodesTable;
   'audit.security_events': SecurityEventsTable;
+  'tenancy.companies': CompaniesTable;
+  'tenancy.branches': BranchesTable;
+  'tenancy.business_units': BusinessUnitsTable;
+  'tenancy.warehouses': WarehousesTable;
+  'iam.role_assignments': RoleAssignmentsTable;
 }
