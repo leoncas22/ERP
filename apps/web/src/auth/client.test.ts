@@ -34,6 +34,24 @@ describe('API client', () => {
     }
   });
 
+  it('PATCH is state-changing too, and per-request headers survive the refresh retry', async () => {
+    let refreshed = false;
+    const calls = mockFetch((url) => {
+      if (url === '/api/v1/auth/refresh') {
+        refreshed = true;
+        return new Response(null, { status: 204 });
+      }
+      return refreshed ? json(201, { ok: true }) : expired();
+    });
+    await api('PATCH', '/api/v1/org/companies/x', { version: 1 });
+    await api('POST', '/api/v1/org/companies', { code: 'C-1' }, { 'idempotency-key': 'k-1' });
+    const h = (c: Call) => c.init.headers as Record<string, string>;
+    expect(h(calls[0]!)['x-stockwise-request']).toBe('1');
+    const creates = calls.filter((c) => c.url === '/api/v1/org/companies');
+    expect(creates).toHaveLength(1);
+    expect(h(creates[0]!)['idempotency-key']).toBe('k-1');
+  });
+
   it('an expired access token triggers ONE shared refresh, then each request is retried', async () => {
     let refreshed = false;
     const calls = mockFetch((url) => {

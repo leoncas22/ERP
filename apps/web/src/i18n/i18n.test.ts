@@ -12,6 +12,7 @@ const SAME_IN_BOTH = new Set([
   'language.id',
   'status.api',
   'auth.email',
+  'manage.status',
 ]);
 
 const valueAt = (tree: object, key: string) =>

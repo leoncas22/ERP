@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { getJson } from './api';
-import type { SessionInfo } from './auth/client';
+import { api, type SessionInfo } from './auth/client';
 import { SecurityPage } from './auth/Security';
+import { ManagePage } from './org/ManagePage';
+import { holds, type PermissionSummary } from './org/manage';
 import { OrganizationPage } from './org/OrganizationPage';
 import { DEFAULT_COMPANY_CONTEXT, formatNumber, formatTime } from './i18n/format';
 import { isLanguage, type Language, LANGUAGES, rememberLanguage } from './i18n';
@@ -43,13 +45,38 @@ async function loadSnapshot(): Promise<Snapshot> {
   };
 }
 
-export type Page = 'status' | 'organization' | 'security';
-const PAGES: readonly Page[] = ['status', 'organization', 'security'];
+export type Page = 'status' | 'organization' | 'setup' | 'security';
+const PAGES: readonly Page[] = ['status', 'organization', 'setup', 'security'];
 const PAGE_LABEL = {
   status: 'nav.systemStatus',
   organization: 'nav.organization',
+  setup: 'nav.setup',
   security: 'nav.security',
 } as const;
+
+/**
+ * The caller's permission summary in the active tenant. It only decides which pages the
+ * navigation offers; the API checks every request again.
+ */
+function usePermissions(tenantId: string | undefined): PermissionSummary[] {
+  // Kept with the tenant it was loaded for, so a tenant switch never shows the previous
+  // tenant's pages while the new summary loads.
+  const [loaded, setLoaded] = useState<{ tenantId: string; perms: PermissionSummary[] } | null>(
+    null,
+  );
+  useEffect(() => {
+    if (!tenantId) return;
+    let active = true;
+    api<{ permissions: PermissionSummary[] }>('GET', '/api/v1/me/permissions').then(
+      (r) => active && setLoaded({ tenantId, perms: r.permissions }),
+      () => undefined,
+    );
+    return () => {
+      active = false;
+    };
+  }, [tenantId]);
+  return loaded && loaded.tenantId === tenantId ? loaded.perms : [];
+}
 
 export interface AppProps {
   session: SessionInfo;
@@ -69,6 +96,9 @@ export function App(props: AppProps) {
   const [snapshot, setSnapshot] = useState<Snapshot>(CHECKING);
   const [menuOpen, setMenuOpen] = useState(false);
   const drawerId = useId();
+  const perms = usePermissions(session.activeTenant?.tenantId);
+  const canManage = holds(perms, 'tenant.org.manage');
+  const pages = PAGES.filter((p) => p !== 'setup' || canManage);
 
   const refresh = useCallback(async () => {
     setSnapshot(CHECKING);
@@ -146,7 +176,7 @@ export function App(props: AppProps) {
         </div>
         <nav className="flex-1 overflow-y-auto px-3 py-2" aria-label={t('app.mainNavigation')}>
           <ul className="space-y-1">
-            {PAGES.map((p) => (
+            {pages.map((p) => (
               <li key={p}>
                 <a
                   href="#main"
@@ -217,8 +247,10 @@ export function App(props: AppProps) {
               onCodes={props.onCodes}
               onChanged={props.onSessionChanged}
             />
-          ) : props.page === 'organization' ? (
+          ) : props.page === 'organization' || (props.page === 'setup' && !canManage) ? (
             <OrganizationPage session={session} />
+          ) : props.page === 'setup' ? (
+            <ManagePage session={session} canNumbering={holds(perms, 'tenant.numbering.manage')} />
           ) : (
             <div className="mx-auto max-w-4xl">
               <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">

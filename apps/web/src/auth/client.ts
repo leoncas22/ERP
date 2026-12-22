@@ -71,7 +71,12 @@ async function refreshOnce(): Promise<boolean> {
   return refreshing;
 }
 
-async function send(method: string, path: string, body?: unknown): Promise<Response> {
+async function send(
+  method: string,
+  path: string,
+  body: unknown,
+  extra: Record<string, string>,
+): Promise<Response> {
   return fetch(path, {
     method,
     cache: 'no-store',
@@ -80,6 +85,7 @@ async function send(method: string, path: string, body?: unknown): Promise<Respo
       'accept-language': language,
       ...(method === 'GET' ? {} : { 'x-stockwise-request': '1' }),
       ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+      ...extra,
     },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
@@ -109,22 +115,26 @@ async function toError(res: Response): Promise<ApiError> {
   );
 }
 
-/** Calls the API; throws ApiError on any non-2xx. Network failures become status 0. */
+/**
+ * Calls the API; throws ApiError on any non-2xx. Network failures become status 0. `headers`
+ * carries per-request headers such as `Idempotency-Key` (API-03).
+ */
 export async function api<T = unknown>(
-  method: 'GET' | 'POST',
+  method: 'GET' | 'POST' | 'PATCH',
   path: string,
   body?: unknown,
+  headers: Record<string, string> = {},
 ): Promise<T> {
   let res: Response;
   try {
-    res = await send(method, path, body);
+    res = await send(method, path, body, headers);
     if (res.status === 401 && !path.startsWith('/api/v1/auth/sign-in')) {
       const code = (await res
         .clone()
         .json()
         .catch(() => ({}))) as { error?: { code?: string } };
       if (code.error?.code === 'UNAUTHENTICATED') {
-        if (await refreshOnce()) res = await send(method, path, body);
+        if (await refreshOnce()) res = await send(method, path, body, headers);
         else if (path !== '/api/v1/auth/session')
           globalThis.dispatchEvent?.(new Event(SIGNED_OUT_EVENT));
       }
