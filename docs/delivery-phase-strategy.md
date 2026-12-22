@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | Document | Delivery Phase Strategy (planning and implementation governance) |
-| Version | 1.9. The baseline (v1.1) was APPROVED by the Product Owner on 2026-12-17, with the decisions in §8.1 and §8.2. v1.4 applies the PO-approved P0.2/P0.3 swap (2026-12-18) and the approved data-protection policy for the core audit writer (§2.4). The PRD version is unchanged: resequencing is not a scope change (DC-08). v1.5 records P0.3 COMPLETE and the PO decisions from the P0.3 review (§8.3). v1.6 records P0.4 as implemented and reported, with the P0.4 values proposed for approval (§2.4). v1.7 records P0.4 COMPLETE, the approval of the P0.4 values (§2.4, gate E-4 met for P0.4) and the other PO decisions from the P0.4 review (§8.4). v1.8 records the PO approval of the P0.5 plan and the answers to its questions Q-01…Q-15 (§8.5). v1.9 records the approval of the P0.5a 09/10 slices, the authorization of P0.5a and the working rule from P0.5b (§8.6–8.7) |
+| Version | 1.10. The baseline (v1.1) was APPROVED by the Product Owner on 2026-12-17, with the decisions in §8.1 and §8.2. v1.4 applies the PO-approved P0.2/P0.3 swap (2026-12-18) and the approved data-protection policy for the core audit writer (§2.4). The PRD version is unchanged: resequencing is not a scope change (DC-08). v1.5 records P0.3 COMPLETE and the PO decisions from the P0.3 review (§8.3). v1.6 records P0.4 as implemented and reported, with the P0.4 values proposed for approval (§2.4). v1.7 records P0.4 COMPLETE, the approval of the P0.4 values (§2.4, gate E-4 met for P0.4) and the other PO decisions from the P0.4 review (§8.4). v1.8 records the PO approval of the P0.5 plan and the answers to its questions Q-01…Q-15 (§8.5). v1.9 records the approval of the P0.5a 09/10 slices, the authorization of P0.5a and the working rule from P0.5b (§8.6–8.7). v1.10 records P0.5a COMPLETE with CI run #11 (§8.8) |
 | Date | 2026-12-22 |
 | Source | Product Owner direction of 2026-12-16 ("strict Phase-by-Phase Development Strategy"). Refines [PRD §17 Release Phasing](02-prd.md#17-release-phasing-retained-detailed-in-deliverable-12) |
 | Baseline | [PRD v1.2](02-prd.md) · [08 System Architecture (proposed)](08-system-architecture.md) · [Traceability matrix](traceability-matrix.md) |
@@ -476,6 +476,13 @@ Effect on §7: FR-ORG-05 and FR-IAM-08 have left the P0.5 row; the approval matr
 - Stop **before coding** only when the sub-step needs a new security value outside §2.4, changes scope, departs from an ADR, or raises a question whose answer changes the database design. Otherwise take the safest option, record it as a decision in the report, and continue.
 - Update documents only as far as needed. No round that contains only documents.
 
+### 8.8 P0.5a approval (PO, 2026-12-22)
+
+- **P0.5a APPROVED**, on condition of green CI. The PO pushed `main` (`d0acc2f`). GitHub Actions **CI run #11 (id 50975276911): success**. Both jobs passed: `verify` on PostgreSQL 18 and `db-compat-pg15` on PostgreSQL 15. **P0.5a is COMPLETE.**
+- **D-1 accepted for now.** The PostgreSQL 15 and CI evidence come from run #11. At the start of P0.5b, run `docker compose up` and check the browser through Caddy once Docker works again. If Docker still fails, record it as a limitation and continue.
+- **D-2 approved:** `iam.is_own_membership()` runs as the invoker, with `search_path` locked; the rule is unchanged.
+- **Approved notes:** the `owner2` seed account; deterministic ordering; the target types of denied-read events; the corrected backfill audit format.
+
 ---
 
 ## 9. What Deliverable 12 will add
@@ -495,6 +502,7 @@ Effect on §7: FR-ORG-05 and FR-IAM-08 have left the P0.5 row; the approval matr
 
 | Version | Date | Summary |
 |---|---|---|
+| 1.10 | 2026-12-22 | P0.5a approved and COMPLETE: CI run #11 green on PostgreSQL 18 and 15; D-1 accepted for now, D-2 and the report notes approved (§8.8) |
 | 1.9 | 2026-12-22 | P0.5a slices approved with DB-14…DB-19 and API-01…API-05 (§8.6); P0.5a authorized; working rule from P0.5b (§8.7) |
 | 1.8 | 2026-12-22 | PO approval of the P0.5 plan with answers Q-01…Q-15 (§8.5): 09 P0.4 slice approved, staged 10 slices (E-3), plan as the P0.5 section of 12 (E-5), P0.5 values approved (§2.4), corpus option A with a licence condition, FR-ORG-05/FR-IAM-08 moved to later phases, push after each approved sub-step by the PO |
 | 1.7 | 2026-12-22 | PO approvals: P0.4 COMPLETE; §2.4 P0.4 values approved (E-4 met for P0.4); PO decisions PD-06…PD-09 (§8.4); P0.5 authorized up to the plan only. Records the no-database verify finding and its fix. Phase order, earlier decisions and the PRD unchanged |
