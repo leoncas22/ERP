@@ -8,6 +8,7 @@ import { withIdentityTransaction } from '../src/db/identity-context.js';
 import type { Database } from '../src/db/schema.js';
 import { establishTenantContext, withTenantTransaction } from '../src/db/tenant-context.js';
 import { parseKeyring } from '../src/iam/crypto.js';
+import { loadAuthorizer } from '../src/iam/authorization.js';
 import { hashPassword } from '../src/iam/password.js';
 import { createMemoryLimiter } from '../src/iam/rate-limit.js';
 import { assignRole, type ScopeRef } from '../src/iam/role-assignments.js';
@@ -727,6 +728,24 @@ describe.skipIf(!it_db)('RBAC core and organization units (real PostgreSQL)', ()
           .execute(),
       );
       expect(errorCode(await get('/api/v1/org/units'))).toBe('TENANT_SELECTION_REQUIRED');
+    });
+
+    it('the authorizer itself ignores assignments of a disabled membership (defense in depth)', async () => {
+      // The HTTP layer already refuses a disabled membership; this pins the authorizer's own
+      // filter so that a future caller that skips that check still gets no rights.
+      const u = await member(A.tenant, [{ role: 'TO', scope: { level: 'T' } }]);
+      const before = await asTenant(A.tenant, (tx) => loadAuthorizer(tx, u.id));
+      expect(before.holds('tenant.user.role_assign')).toBe(true);
+      await asTenant(A.tenant, (tx) =>
+        tx
+          .updateTable('iam.memberships')
+          .set({ status: 'DISABLED' })
+          .where('id', '=', u.membershipId)
+          .execute(),
+      );
+      const after = await asTenant(A.tenant, (tx) => loadAuthorizer(tx, u.id));
+      expect(after.assignments).toEqual([]);
+      expect(after.holds('tenant.user.role_assign')).toBe(false);
     });
   });
 });
