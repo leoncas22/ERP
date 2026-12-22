@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { App, LanguageSwitch } from '../App';
+import { App, LanguageSwitch, type Page } from '../App';
 import { isLanguage, rememberLanguage } from '../i18n';
 import { api, loadSession, SIGNED_OUT_EVENT, setApiLanguage, type SessionInfo } from './client';
 import { AuthFrame, Enroll, MfaChallenge, RecoveryCodes, SignIn, TenantPicker } from './screens';
@@ -18,7 +18,7 @@ export function Root() {
   const [session, setSession] = useState<SessionInfo | null>(null);
   const [codes, setCodes] = useState<string[] | null>(null);
   const [view, setView] = useState<'shell' | 'enroll' | 'switch'>('shell');
-  const [page, setPage] = useState<'status' | 'security'>('status');
+  const [page, setPage] = useState<Page>('status');
   // Identity whose saved language has been applied; reset on sign-out.
   const languageAppliedFor = useRef<string | null>(null);
   // react-i18next hands out a new `i18n` reference when the language changes; reading it through

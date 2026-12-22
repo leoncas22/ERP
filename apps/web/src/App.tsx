@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { getJson } from './api';
 import type { SessionInfo } from './auth/client';
 import { SecurityPage } from './auth/Security';
+import { OrganizationPage } from './org/OrganizationPage';
 import { DEFAULT_COMPANY_CONTEXT, formatNumber, formatTime } from './i18n/format';
 import { isLanguage, type Language, LANGUAGES, rememberLanguage } from './i18n';
 import {
@@ -42,10 +43,18 @@ async function loadSnapshot(): Promise<Snapshot> {
   };
 }
 
+export type Page = 'status' | 'organization' | 'security';
+const PAGES: readonly Page[] = ['status', 'organization', 'security'];
+const PAGE_LABEL = {
+  status: 'nav.systemStatus',
+  organization: 'nav.organization',
+  security: 'nav.security',
+} as const;
+
 export interface AppProps {
   session: SessionInfo;
-  page: 'status' | 'security';
-  onPage: (page: 'status' | 'security') => void;
+  page: Page;
+  onPage: (page: Page) => void;
   onSignOut: () => void;
   onSwitchTenant: (() => void) | undefined;
   onEnroll: () => void;
@@ -137,7 +146,7 @@ export function App(props: AppProps) {
         </div>
         <nav className="flex-1 overflow-y-auto px-3 py-2" aria-label={t('app.mainNavigation')}>
           <ul className="space-y-1">
-            {(['status', 'security'] as const).map((p) => (
+            {PAGES.map((p) => (
               <li key={p}>
                 <a
                   href="#main"
@@ -153,7 +162,7 @@ export function App(props: AppProps) {
                     setMenuOpen(false);
                   }}
                 >
-                  {t(p === 'status' ? 'nav.systemStatus' : 'nav.security')}
+                  {t(PAGE_LABEL[p])}
                 </a>
               </li>
             ))}
@@ -208,6 +217,8 @@ export function App(props: AppProps) {
               onCodes={props.onCodes}
               onChanged={props.onSessionChanged}
             />
+          ) : props.page === 'organization' ? (
+            <OrganizationPage session={session} />
           ) : (
             <div className="mx-auto max-w-4xl">
               <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">
