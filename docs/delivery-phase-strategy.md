@@ -30,8 +30,8 @@
 | Phase | Deliverable | Output | Status (2026-12-17) | Approval gate |
 |---|---|---|---|---|
 | **A0** | 08 — System Architecture (finalize) | [08-system-architecture.md](08-system-architecture.md), [ADR-001…012](architecture-decisions/README.md) | AI-01…AI-05 **decided** on 2026-12-17 (§8.2). The proposed technology choices are in use for P0.1. Formal acceptance of 08 and the ADRs is still pending | PO approves 08 and its issue resolutions; ADRs move to *Accepted* |
-| **A1** | 09 — Database Design | Logical/physical data model per module schema, keys, constraints, RLS policies, roles and grants, partitioning, migration conventions | Not started (not authorized) | PO approval |
-| **A2** | 10 — API Specification | Resource and command catalog, request/response contracts, error codes, idempotency, pagination, versioning, session/CSRF conventions | Not started (not authorized) | PO approval |
+| **A1** | 09 — Database Design | Logical/physical data model per module schema, keys, constraints, RLS policies, roles and grants, partitioning, migration conventions | Written in slices per subphase: [09 v0.4](09-database-design.md) (P0.2–P0.4 approved; P0.5a proposed, 2026-12-22) | PO approval per slice |
+| **A2** | 10 — API Specification | Resource and command catalog, request/response contracts, error codes, idempotency, pagination, versioning, session/CSRF conventions | Written in slices per sub-step (Q-02): [10 v0.1](10-api-specification.md) (conventions as built; P0.5a proposed, 2026-12-22) | PO approval per slice, at the start of each sub-step |
 | **A3** | 11 — Security and Non-Functional Requirements | Concrete values and test criteria (timeouts, lifetimes, limits, parameters, latency targets, ASVS mapping) | Not started (not authorized) | PO approval. The **P0-critical subset** (§2.4) may be approved first |
 | **A4** | 12 — Implementation Roadmap | **Detailed implementation phase map**: per-subphase requirement allocation, acceptance criteria, test plan, dependencies, estimates, environment build-out, version pinning, vendor selection | Not started (not authorized) | PO approval |
 
