@@ -37,6 +37,8 @@ describe('Indonesian identifiers', () => {
     expect(isValidIdentifier('legacyNpwp', '012345678901234')).toBe(true);
     expect(isValidIdentifier('nitku', '0123456789012345000000')).toBe(true);
     expect(isValidIdentifier('nitku', '0123456789012345')).toBe(false);
+    expect(isValidIdentifier('nib', '1234567890123')).toBe(true);
+    expect(isValidIdentifier('nib', '123456789012')).toBe(false);
     expect(isValidIdentifier('nib', '123456789012A')).toBe(false);
     expect(isValidIdentifier('npwp', '０１２３４５６７８９０１２３４５')).toBe(false); // full-width digits
   });

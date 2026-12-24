@@ -256,6 +256,74 @@ describe.skipIf(!it_db)('organization management (real PostgreSQL)', () => {
       });
     });
 
+    it('an idempotency key belongs to one user and one endpoint, and must be well formed', async () => {
+      const malformed = await ownerA.post(
+        '/api/v1/org/companies',
+        { code: 'KEY-1', name: 'x' },
+        { 'idempotency-key': 'two words' },
+      );
+      expect(malformed.statusCode).toBe(400);
+      expect(fields(malformed)[0]).toMatchObject({ field: 'Idempotency-Key' });
+
+      const c = await newCompany();
+      const k = key();
+      const same = { companyId: c.id, code: 'SAME', name: 'Same body' };
+      expect((await ownerA.post('/api/v1/org/branches', same, k)).statusCode).toBe(201);
+      const elsewhere = await ownerA.post('/api/v1/org/business-units', same, k);
+      expect(errorCode(elsewhere)).toBe('IDEMPOTENCY_KEY_REUSED');
+      // Another administrator who happens to use the same key is not affected.
+      const admin2 = await signIn(await member(tenantA, [{ role: 'TA', scope: { level: 'T' } }]));
+      const theirs = await admin2.post(
+        '/api/v1/org/business-units',
+        { companyId: c.id, code: 'THEIRS', name: 'x' },
+        k,
+      );
+      expect(theirs.statusCode, theirs.body).toBe(201);
+    });
+
+    it('every command refuses a stale version and changes nothing', async () => {
+      const c = await newCompany();
+      const npwp = randomDigits(16);
+      await ownerA.patch(`/api/v1/org/companies/${c.id}/settings`, { version: 1, npwp });
+      const make = async (path: string, extra: Record<string, unknown>) =>
+        body<{ id: string }>(
+          await ownerA.post(`/api/v1/org/${path}`, { code: 'V-1', name: 'V', ...extra }, key()),
+        ).id;
+      const units: [string, string][] = [
+        ['branches', await make('branches', { companyId: c.id })],
+        ['business-units', await make('business-units', { companyId: c.id })],
+        ['warehouses', await make('warehouses', { branchId: c.ho.id })],
+        ['tax-locations', await make('tax-locations', { companyId: c.id, nitku: `${npwp}000001` })],
+      ];
+      const stale = (r: Res, what: string) => {
+        expect(r.statusCode, what).toBe(409);
+        expect(errorCode(r), what).toBe('STALE_VERSION');
+      };
+      for (const [path, id] of units) {
+        const url = `/api/v1/org/${path}/${id}`;
+        const first = await ownerA.patch(url, { version: 1, name: 'Second' });
+        expect(body(first), path).toMatchObject({ version: 2 });
+        stale(await ownerA.patch(url, { version: 1, name: 'Lost update' }), `${path} update`);
+        stale(await ownerA.post(`${url}/deactivate`, { version: 1 }), `${path} deactivate`);
+        expect(body(await ownerA.get(url)), path).toMatchObject({
+          name: 'Second',
+          status: 'ACTIVE',
+          version: 2,
+        });
+        expect((await ownerA.post(`${url}/deactivate`, { version: 2 })).statusCode, path).toBe(200);
+        stale(await ownerA.post(`${url}/reactivate`, { version: 2 }), `${path} reactivate`);
+        expect((await ownerA.post(`${url}/reactivate`, { version: 3 })).statusCode, path).toBe(200);
+        const twice = await ownerA.post(`${url}/reactivate`, { version: 4 });
+        expect(errorCode(twice), path).toBe('INVALID_STATUS_TRANSITION');
+      }
+      const settings = `/api/v1/org/companies/${c.id}/settings`;
+      stale(await ownerA.patch(settings, { version: 1, buMandatory: true }), 'settings');
+      const numbering = `/api/v1/org/companies/${c.id}/numbering`;
+      await ownerA.patch(numbering, { version: 1, branchSegment: true });
+      stale(await ownerA.patch(numbering, { version: 1, branchSegment: false }), 'numbering');
+      expect(body(await ownerA.get(numbering))).toMatchObject({ branchSegment: true });
+    });
+
     it('validates input: code format, unknown fields, malformed ids', async () => {
       const lower = await ownerA.post('/api/v1/org/companies', { code: 'lower', name: 'x' }, key());
       expect(lower.statusCode).toBe(422);
@@ -413,6 +481,29 @@ describe.skipIf(!it_db)('organization management (real PostgreSQL)', () => {
         body<{ status: string }>(await ownerA.get(`/api/v1/org/branches/${c.ho.id}`)).status,
       ).toBe('ACTIVE');
     });
+
+    it('a company with active warehouses or more than one active branch stays active', async () => {
+      const c = await newCompany();
+      const w = body<{ id: string; version: number }>(
+        await ownerA.post(
+          '/api/v1/org/warehouses',
+          { branchId: c.ho.id, code: 'W-1', name: 'W' },
+          key(),
+        ),
+      );
+      const off = () => ownerA.post(`/api/v1/org/companies/${c.id}/deactivate`, { version: 1 });
+      expect(fields(await off())[0]).toMatchObject({
+        field: 'warehouses',
+        code: 'active_children',
+      });
+      await ownerA.post(`/api/v1/org/warehouses/${w.id}/deactivate`, { version: w.version });
+      await ownerA.post(
+        '/api/v1/org/branches',
+        { companyId: c.id, code: 'B-2', name: 'Two' },
+        key(),
+      );
+      expect(fields(await off())[0]).toMatchObject({ field: 'branches', code: 'active_children' });
+    });
   });
 
   describe('concurrency: the company row serializes structural changes', () => {
@@ -492,6 +583,11 @@ describe.skipIf(!it_db)('organization management (real PostgreSQL)', () => {
       expect(fifteen.statusCode).toBe(422);
       expect(errorCode(fifteen)).toBe('IDENTIFIER_FORMAT_INVALID');
       expect(fields(fifteen)[0]).toMatchObject({ field: 'npwp', code: 'invalid_format' });
+      const nib = await ownerA.patch(`/api/v1/org/companies/${c.id}/settings`, {
+        version: 1,
+        nib: '123456789012',
+      });
+      expect(fields(nib)[0]).toMatchObject({ field: 'nib', code: 'invalid_format' });
       const ok = await ownerA.patch(`/api/v1/org/companies/${c.id}/settings`, {
         version: 1,
         npwp: '0123 4567 8901 2345',
@@ -700,6 +796,23 @@ describe.skipIf(!it_db)('organization management (real PostgreSQL)', () => {
       expect(errorCode(cross)).toBe('CROSS_COMPANY_REFERENCE');
     });
 
+    it('an inactive location still blocks an NPWP change: it could be reactivated', async () => {
+      const c = await companyWithNpwp();
+      const l = body<{ id: string; version: number }>(
+        await ownerA.post(
+          '/api/v1/org/tax-locations',
+          { companyId: c.id, code: 'TKU-1', name: 'Closed', nitku: `${c.npwp}000001` },
+          key(),
+        ),
+      );
+      await ownerA.post(`/api/v1/org/tax-locations/${l.id}/deactivate`, { version: l.version });
+      const change = await ownerA.patch(`/api/v1/org/companies/${c.id}/settings`, {
+        version: 2,
+        npwp: randomDigits(16),
+      });
+      expect(errorCode(change)).toBe('NPWP_NITKU_MISMATCH');
+    });
+
     it('locations stay consistent with the NPWP, and in-use or head-office locations stay active', async () => {
       const c = await companyWithNpwp();
       const ho = body<{ id: string; version: number }>(
@@ -728,6 +841,11 @@ describe.skipIf(!it_db)('organization management (real PostgreSQL)', () => {
         npwp: null,
       });
       expect(errorCode(clear)).toBe('NPWP_NITKU_MISMATCH');
+      const foreign = await ownerA.patch(`/api/v1/org/tax-locations/${ho.id}`, {
+        version: ho.version,
+        nitku: `${NPWP_OTHER}000000`,
+      });
+      expect(errorCode(foreign)).toBe('NPWP_NITKU_MISMATCH');
       const hoOff = await ownerA.post(`/api/v1/org/tax-locations/${ho.id}/deactivate`, {
         version: ho.version,
       });
@@ -1091,6 +1209,28 @@ describe.skipIf(!it_db)('organization management (real PostgreSQL)', () => {
         ).items.map((i) => i.id),
       ).toEqual([whW.id]);
       expect(body<{ items: unknown[] }>(await wh.get('/api/v1/org/companies')).items).toEqual([]);
+    });
+
+    it('settings, numbering and tax locations outside the scope are not found', async () => {
+      const mine = await newCompany();
+      const other = await newCompany();
+      const npwp = randomDigits(16);
+      await ownerA.patch(`/api/v1/org/companies/${other.id}/settings`, { version: 1, npwp });
+      const tku = body<{ id: string }>(
+        await ownerA.post(
+          '/api/v1/org/tax-locations',
+          { companyId: other.id, code: 'TKU-1', name: 'x', nitku: `${npwp}000001` },
+          key(),
+        ),
+      );
+      const cm = await signIn(
+        await member(tenantA, [{ role: 'CM', scope: { level: 'C', companyId: mine.id } }]),
+      );
+      for (const path of ['settings', 'numbering']) {
+        expect((await cm.get(`/api/v1/org/companies/${mine.id}/${path}`)).statusCode).toBe(200);
+        expect((await cm.get(`/api/v1/org/companies/${other.id}/${path}`)).statusCode).toBe(404);
+      }
+      expect((await cm.get(`/api/v1/org/tax-locations/${tku.id}`)).statusCode).toBe(404);
     });
 
     it('a suspended tenant accepts no organization command (AZ-07)', async () => {
