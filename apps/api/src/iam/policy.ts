@@ -51,4 +51,7 @@ export const INVITATION_LIFETIME_MS = 7 * 24 * 60 * 60_000;
 /** Password-reset links (P0.5 plan §4): single use, valid this long after the request. */
 export const PASSWORD_RESET_LIFETIME_MS = 30 * 60_000;
 
+/** Security notices also go to an address changed less than this ago (FR-MFA-08, Q-12). */
+export const FORMER_ADDRESS_NOTICE_MS = 30 * 24 * 60 * 60_000;
+
 export type RateLimitName = keyof typeof RATE_LIMITS;

@@ -2,7 +2,7 @@ import type { Transaction } from 'kysely';
 import { z } from 'zod';
 import { recordSecurityEvent, type SecurityEvent } from '../audit/security-events.js';
 import type { Database } from '../db/schema.js';
-import { defineSystemEffectJob, type SystemEffectJobContext } from '../jobs/define.js';
+import { defineSystemEffectJob, type SystemTxJobContext } from '../jobs/define.js';
 import { enqueueForOwnTenant, enqueueSystemJob } from '../jobs/enqueue.js';
 import { SERVICE_IDENTITIES } from '../kernel/identity.js';
 import type { MailMessage } from '../notifications/mail.js';
@@ -15,6 +15,7 @@ import {
 } from '../notifications/messages.js';
 import { ownersSecurityNotice } from './notification-job.js';
 import { issueResetToken } from './password-reset.js';
+import { FORMER_ADDRESS_NOTICE_MS } from './policy.js';
 import { holdsPrivilegedRole } from './role-assignments.js';
 
 /**
@@ -31,6 +32,8 @@ const Data = z.discriminatedUnion('kind', [
       identityId: z.uuid(),
       notice: z.enum(SECURITY_NOTICES),
       occurredAt: z.iso.datetime(),
+      /** Set for the copy to a previous address: the change that replaced it. */
+      emailChangeId: z.uuid().optional(),
     })
     .strict(),
 ]);
@@ -44,7 +47,7 @@ interface Prepared {
 export const passwordResetLink = (baseUrl: string, token: string) =>
   `${baseUrl}/password-reset#${token}`;
 
-const record = (ctx: SystemEffectJobContext, event: SecurityEvent) =>
+const record = (ctx: SystemTxJobContext, event: SecurityEvent) =>
   recordSecurityEvent(
     ctx.tx,
     { type: 'service', id: SERVICE_IDENTITIES.jobRuntime },
@@ -53,7 +56,7 @@ const record = (ctx: SystemEffectJobContext, event: SecurityEvent) =>
   );
 
 async function preparePasswordReset(
-  ctx: SystemEffectJobContext,
+  ctx: SystemTxJobContext,
   requestId: string,
 ): Promise<Prepared | null> {
   const issued = await issueResetToken(ctx.tx, requestId);
@@ -80,8 +83,13 @@ async function preparePasswordReset(
 }
 
 async function prepareSecurityNotice(
-  { tx }: SystemEffectJobContext,
-  data: { identityId: string; notice: SecurityNotice; occurredAt: string },
+  { tx }: SystemTxJobContext,
+  data: {
+    identityId: string;
+    notice: SecurityNotice;
+    occurredAt: string;
+    emailChangeId?: string | undefined;
+  },
 ): Promise<Prepared | null> {
   const person = await tx
     .selectFrom('iam.identities')
@@ -89,11 +97,30 @@ async function prepareSecurityNotice(
     .where('id', '=', data.identityId)
     .executeTakeFirst();
   if (!person) return null;
+  let to = person.email;
+  if (data.emailChangeId) {
+    const change = await tx
+      .selectFrom('iam.email_changes')
+      .select('previous_email')
+      .where('id', '=', data.emailChangeId)
+      .where('identity_id', '=', data.identityId)
+      .executeTakeFirst();
+    if (!change) return null;
+    to = change.previous_email;
+    // The address may be somebody else's account by now. They must not get this.
+    const taken = await tx
+      .selectFrom('iam.identities')
+      .select('id')
+      .where('email', '=', to)
+      .executeTakeFirst();
+    if (taken) return null;
+  }
   return {
     identityId: data.identityId,
     message: () =>
       securityMessage({
-        to: person.email,
+        to,
+        former: data.emailChangeId !== undefined,
         language: person.preferred_language,
         notice: data.notice,
         occurredAt: new Date(data.occurredAt),
@@ -117,15 +144,19 @@ export const identityEmail = defineSystemEffectJob({
       action: 'iam.notification.email_sent',
       outcome: 'success',
       subjectId: prepared.identityId,
-      metadata: { kind: data.kind === 'security' ? data.notice : data.kind },
+      metadata: {
+        kind: data.kind === 'security' ? data.notice : data.kind,
+        ...(data.kind === 'security' && data.emailChangeId ? { former_address: true } : {}),
+      },
     });
   },
 });
 
 /**
  * Tells a person about a security change on their account (FR-NOTIF-06), in the transaction of
- * that change. The Owners of their tenants are told as well when the person is privileged or
- * belongs to several tenants (MFA-08), and always when recovery codes are locked (MFA-09).
+ * that change. Addresses they had in the last 30 days are told too (MFA-08). The Owners of
+ * their tenants are told when the person is privileged or belongs to several tenants (MFA-08),
+ * and always when recovery codes are locked (MFA-09) or the address changed (Q-12).
  * Call inside withIdentityTransaction: RLS then shows the person's own memberships only.
  */
 export async function notifySecurity(
@@ -136,19 +167,36 @@ export async function notifySecurity(
 ): Promise<void> {
   const occurredAt = opts.at.toISOString();
   const { correlationId } = opts;
-  await enqueueSystemJob(
-    tx,
-    identityEmail,
-    { kind: 'security', identityId, notice, occurredAt },
-    { correlationId },
-  );
+  const former = await tx
+    .selectFrom('iam.email_changes')
+    .select(['id', 'previous_email'])
+    .where('identity_id', '=', identityId)
+    .where('changed_at', '>', new Date(opts.at.getTime() - FORMER_ADDRESS_NOTICE_MS))
+    .execute();
+  // One job per address: a mailbox that refuses the email does not hold up the others.
+  const changes = new Map(former.map((f) => [f.previous_email, f.id]));
+  for (const emailChangeId of [undefined, ...changes.values()]) {
+    await enqueueSystemJob(
+      tx,
+      identityEmail,
+      {
+        kind: 'security',
+        identityId,
+        notice,
+        occurredAt,
+        ...(emailChangeId ? { emailChangeId } : {}),
+      },
+      { correlationId },
+    );
+  }
   if (!isOwnerNotice(notice)) return;
   const seats = await tx
     .selectFrom('iam.memberships')
     .select(['id', 'tenant_id'])
     .where('status', '=', 'ACTIVE')
     .execute();
-  if (notice !== 'recovery_locked' && seats.length < 2 && !(await holdsPrivilegedRole(tx))) return;
+  const always = notice === 'recovery_locked' || notice === 'email_changed';
+  if (!always && seats.length < 2 && !(await holdsPrivilegedRole(tx))) return;
   for (const s of seats) {
     await enqueueForOwnTenant(
       tx,

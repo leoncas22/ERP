@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { ConfigError, loadConfig, loadWorkerConfig } from '../src/config.js';
 
-const valid = { DATABASE_URL: 'postgres://u:p@localhost:5432/db' }; // secret-scan:allow (dummy)
+const valid = {
+  DATABASE_URL: 'postgres://u:p@localhost:5432/db', // secret-scan:allow (dummy)
+  DATABASE_PLATFORM_URL: 'postgres://q:p@localhost:5432/db', // secret-scan:allow (dummy)
+};
 
 describe('loadConfig', () => {
-  it('applies defaults when only DATABASE_URL is provided', () => {
+  it('applies defaults when only the two database URLs are provided', () => {
     const c = loadConfig(valid);
     expect(c).toMatchObject({
       nodeEnv: 'development',
@@ -24,7 +27,15 @@ describe('loadConfig', () => {
   });
 
   it('rejects a non-postgres DATABASE_URL', () => {
-    expect(() => loadConfig({ DATABASE_URL: 'mysql://x' })).toThrow(/postgres/);
+    expect(() => loadConfig({ ...valid, DATABASE_URL: 'mysql://x' })).toThrow(/postgres/);
+  });
+
+  it('needs the connection of the platform role as well (P0.5e)', () => {
+    expect(() => loadConfig({ DATABASE_URL: valid.DATABASE_URL })).toThrow(
+      /DATABASE_PLATFORM_URL: DATABASE_PLATFORM_URL is required/,
+    );
+    expect(() => loadConfig({ ...valid, DATABASE_PLATFORM_URL: 'mysql://x' })).toThrow(/postgres/);
+    expect(loadConfig(valid).platformDatabaseUrl).toBe(valid.DATABASE_PLATFORM_URL);
   });
 
   it('rejects an out-of-range port', () => {

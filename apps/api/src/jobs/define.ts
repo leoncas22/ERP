@@ -59,20 +59,29 @@ export interface TenantJobContext extends SystemJobContext {
   companyId?: string;
 }
 
+interface TenantJobBase {
+  /**
+   * 05 SY-05: in a suspended tenant only exports, notifications and expiry jobs run. Every
+   * other tenant job is refused by the runtime and retried, in case the tenant returns.
+   */
+  readonly runsWhenSuspended?: boolean;
+}
+
 interface JobDefinitionBase<S extends z.ZodType> {
   readonly name: string;
   readonly data: S;
   readonly maxAttempts: number;
 }
 
-export interface TenantJobDefinition<S extends z.ZodType = z.ZodType> extends JobDefinitionBase<S> {
+export interface TenantJobDefinition<S extends z.ZodType = z.ZodType>
+  extends JobDefinitionBase<S>, TenantJobBase {
   readonly scope: 'tenant';
   run(ctx: TenantJobContext, data: z.output<S>): Promise<void>;
 }
 
 export interface SystemJobDefinition<S extends z.ZodType = z.ZodType> extends JobDefinitionBase<S> {
   readonly scope: 'system';
-  run(ctx: SystemJobContext, data: z.output<S>): Promise<void>;
+  run(ctx: SystemTxJobContext, data: z.output<S>): Promise<void>;
 }
 
 /** What an effect job may use outside its transactions. */
@@ -93,14 +102,15 @@ export interface TenantEffectJobDefinition<
   S extends z.ZodType = z.ZodType,
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- erased in the registry
   P = any,
-> extends JobDefinitionBase<S> {
+>
+  extends JobDefinitionBase<S>, TenantJobBase {
   readonly scope: 'tenant_effect';
   prepare(ctx: TenantJobContext, data: z.output<S>): Promise<P | null>;
   perform(services: EffectServices, prepared: P): Promise<void>;
   complete(ctx: TenantJobContext, data: z.output<S>, prepared: P): Promise<void>;
 }
 
-export interface SystemEffectJobContext extends SystemJobContext {
+export interface SystemTxJobContext extends SystemJobContext {
   /** A plain transaction: no tenant context, so tenant-owned tables stay closed. */
   tx: Transaction<Database>;
 }
@@ -112,9 +122,9 @@ export interface SystemEffectJobDefinition<
   P = any,
 > extends JobDefinitionBase<S> {
   readonly scope: 'system_effect';
-  prepare(ctx: SystemEffectJobContext, data: z.output<S>): Promise<P | null>;
+  prepare(ctx: SystemTxJobContext, data: z.output<S>): Promise<P | null>;
   perform(services: EffectServices, prepared: P): Promise<void>;
-  complete(ctx: SystemEffectJobContext, data: z.output<S>, prepared: P): Promise<void>;
+  complete(ctx: SystemTxJobContext, data: z.output<S>, prepared: P): Promise<void>;
 }
 
 export type JobDefinition =
@@ -138,6 +148,7 @@ export function defineTenantJob<S extends z.ZodType>(def: {
   name: string;
   data: S;
   maxAttempts?: number;
+  runsWhenSuspended?: boolean;
   run: (ctx: TenantJobContext, data: z.output<S>) => Promise<void>;
 }): TenantJobDefinition<S> {
   const maxAttempts = def.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
@@ -147,6 +158,7 @@ export function defineTenantJob<S extends z.ZodType>(def: {
     name: def.name,
     data: def.data,
     maxAttempts,
+    runsWhenSuspended: def.runsWhenSuspended ?? false,
     run: def.run,
   });
 }
@@ -171,7 +183,7 @@ export function defineSystemJob<S extends z.ZodType>(def: {
   name: string;
   data: S;
   maxAttempts?: number;
-  run: (ctx: SystemJobContext, data: z.output<S>) => Promise<void>;
+  run: (ctx: SystemTxJobContext, data: z.output<S>) => Promise<void>;
 }): SystemJobDefinition<S> {
   const maxAttempts = def.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
   checkBase(def.name, maxAttempts);

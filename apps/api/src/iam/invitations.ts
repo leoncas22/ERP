@@ -12,6 +12,7 @@ import {
   encodeCursor,
   TargetNotFound,
 } from '../tenancy/management.js';
+import { activateTenant } from '../tenancy/tenant-registry.js';
 import type { Authorizer } from './authorization.js';
 import { hashToken, OPAQUE_TOKEN } from './crypto.js';
 import type { RoleRequest } from './members.js';
@@ -303,6 +304,7 @@ export interface FoundInvitation {
   id: string;
   tenantId: string;
   email: string;
+  inviteeName: string | null;
   expiresAt: Date;
 }
 
@@ -317,13 +319,20 @@ export async function findInvitation(
   const r = await withInvitationTransaction(db, digest, (tx) =>
     tx
       .selectFrom('iam.invitations')
-      .select(['id', 'tenant_id', 'email', 'expires_at'])
+      .select(['id', 'tenant_id', 'email', 'invitee_name', 'expires_at'])
       .where('token_digest', '=', digest)
       .where('status', '=', 'INVITED')
       .where('expires_at', '>', now)
       .executeTakeFirst(),
   );
-  return r ? { id: r.id, tenantId: r.tenant_id, email: r.email, expiresAt: r.expires_at } : null;
+  if (!r) return null;
+  return {
+    id: r.id,
+    tenantId: r.tenant_id,
+    email: r.email,
+    inviteeName: r.invitee_name,
+    expiresAt: r.expires_at,
+  };
 }
 
 /**
@@ -391,6 +400,8 @@ export async function consumeInvitation(
     before: { status: 'INVITED' },
     after: { status: 'ACCEPTED' },
   });
+  if (roles.some((r) => r.role_code === 'TO'))
+    await activateTenant(tx, actor, input.ctx, input.now);
   if (roles.some((r) => MFA_REQUIRED_ROLES.includes(r.role_code))) {
     await requireEnrollmentNow(tx, identityId);
   }

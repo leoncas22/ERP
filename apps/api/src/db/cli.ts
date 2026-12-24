@@ -1,6 +1,10 @@
+import { randomUUID } from 'node:crypto';
+import { parseArgs } from 'node:util';
 import { Kysely, PostgresDialect } from 'kysely';
 import pg from 'pg';
 import { z } from 'zod';
+import { grantOperator } from '../iam/platform-operators.js';
+import { SERVICE_IDENTITIES, serviceActor } from '../kernel/identity.js';
 import {
   bootstrapDatabase,
   databaseNameFromUrl,
@@ -19,6 +23,8 @@ import { migrateToLatest, migrationStatus } from './migrate.js';
  *              migrations, then the Graphile Worker job schema, then runtime grants
  *   setup      bootstrap, then migrate        (used by the Compose "migrate" service)
  *   status     list migrations and when they ran
+ *   operator   make someone a platform operator (connects as app_owner; recorded in the
+ *              platform audit trail):  operator --email a@example.com --name "Full Name"
  *
  * The owner URL is DATABASE_MIGRATION_URL, or else DATABASE_ADMIN_URL with the user and
  * password replaced by app_owner / DB_OWNER_PASSWORD. Values are never printed.
@@ -100,6 +106,47 @@ async function status(env: Env): Promise<void> {
   }
 }
 
+const Operator = z.object({
+  email: z
+    .string({ error: 'is required' })
+    .trim()
+    .toLowerCase()
+    .max(254)
+    .regex(/^[^@\s]+@[^@\s]+\.[^@\s]+$/, 'must be an email address'),
+  name: z.string({ error: 'is required' }).trim().min(1, 'is required').max(120, 'is too long'),
+});
+
+/** The only way to create a platform operator (P0.5e): it needs the owner credential. */
+async function operator(env: Env, args: string[]): Promise<void> {
+  const { values } = parseArgs({
+    args,
+    options: { email: { type: 'string' }, name: { type: 'string' } },
+  });
+  const input = Operator.safeParse(values);
+  if (!input.success) {
+    throw new CliError(
+      input.error.issues.map((i) => `--${i.path.join('.')} ${i.message}`).join('; '),
+    );
+  }
+  const { email, name } = input.data;
+  const result = await withDb(ownerUrl(env), (db) =>
+    grantOperator(db, serviceActor(SERVICE_IDENTITIES.operatorCli), {
+      email,
+      displayName: name,
+      correlationId: `operator-cli-${randomUUID()}`,
+    }),
+  );
+  if (!result.granted) {
+    log(`operator: ${email} is a platform operator already; nothing changed`);
+    return;
+  }
+  log(
+    `operator: ${email} is now a platform operator (${result.account} account). ` +
+      'They choose a password with "Forgot your password?" on the sign-in page and set up ' +
+      'two-step verification at the first sign-in.',
+  );
+}
+
 function log(line: string): void {
   process.stdout.write(`${line}\n`);
 }
@@ -122,8 +169,10 @@ async function main(argv: string[]): Promise<void> {
       return migrate(env);
     case 'status':
       return status(env);
+    case 'operator':
+      return operator(env, argv.slice(1));
     default:
-      throw new CliError('usage: cli.js <bootstrap|migrate|setup|status>');
+      throw new CliError('usage: cli.js <bootstrap|migrate|setup|status|operator>');
   }
 }
 

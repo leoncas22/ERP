@@ -113,9 +113,17 @@ function authorize(
   if (!caller.authz.holds(permission, target)) throw new AppError('FORBIDDEN');
 }
 
-/** AZ-07 / D-14: a suspended tenant accepts no writes. */
-export async function assertTenantWritable(tx: Tx): Promise<void> {
-  const t = await tx.selectFrom('tenancy.tenants').select('status').executeTakeFirstOrThrow();
+/**
+ * AZ-07 / D-14: a suspended tenant accepts no writes. The share lock makes suspension wait for
+ * writes in progress, and later writes wait for the suspension: nothing is written after it.
+ * `activating` takes the stronger lock at once, for a transaction that will change the status.
+ */
+export async function assertTenantWritable(
+  tx: Tx,
+  opts: { activating?: boolean } = {},
+): Promise<void> {
+  const q = tx.selectFrom('tenancy.tenants').select('status');
+  const t = await (opts.activating ? q.forNoKeyUpdate() : q.forShare()).executeTakeFirstOrThrow();
   if (t.status === 'SUSPENDED') throw new AppError('TENANT_SUSPENDED');
 }
 

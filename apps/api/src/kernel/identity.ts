@@ -11,6 +11,8 @@ export const SERVICE_IDENTITIES = {
   migration: 'system:migration',
   /** The development seed (never runs in production). */
   devSeed: 'system:dev-seed',
+  /** The command line that adds platform operators (db/cli.ts). */
+  operatorCli: 'system:operator-cli',
 } as const;
 
 export type ServiceIdentity = (typeof SERVICE_IDENTITIES)[keyof typeof SERVICE_IDENTITIES];

@@ -35,6 +35,7 @@ const EXPECTED = [
   '0007_organization_management',
   '0008_users_and_invitations',
   '0009_password_reset',
+  '0010_platform_administration',
 ];
 
 describe.skipIf(!it_db)('migrations (real PostgreSQL, app_owner role)', () => {
@@ -363,6 +364,7 @@ describe.skipIf(!it_db)('migrations (real PostgreSQL, app_owner role)', () => {
       '0007_organization_management',
       '0008_users_and_invitations',
       '0009_password_reset',
+      '0010_platform_administration',
     ]);
     expect(await forced(owner, 'iam.memberships')).toBe(true);
   });

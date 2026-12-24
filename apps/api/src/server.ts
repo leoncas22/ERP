@@ -1,7 +1,7 @@
 import { Kysely, PostgresDialect } from 'kysely';
 import { buildApp } from './app.js';
 import { ConfigError, loadAuthConfig, loadConfig } from './config.js';
-import { createDatabaseProbe, createPgPool, type Database } from './db.js';
+import { createDatabaseProbe, createDb, createPgPool, type Database } from './db.js';
 import { createPostgresLimiter } from './iam/rate-limit.js';
 import { AuthService } from './iam/service.js';
 import { UnsafeRuntimeRoleError, waitForSafeRuntimeRole } from './db/runtime-role.js';
@@ -22,8 +22,14 @@ async function main(): Promise<void> {
 
   // The pool's idle-client errors are logged, never fatal: the API keeps serving and
   // /ready reports the database as down until it comes back.
-  const pool = createPgPool(config.databaseUrl, {
-    onIdleClientError: (err) => app.log.warn({ err }, 'database: idle connection error'),
+  const onIdleClientError = (err: Error) =>
+    app.log.warn({ err }, 'database: idle connection error');
+  const pool = createPgPool(config.databaseUrl, { onIdleClientError });
+  // Platform administration has its own role and a small pool of its own (08 §5.5).
+  const platformDb = createDb(config.platformDatabaseUrl, {
+    applicationName: 'stockwise-api-platform',
+    maxConnections: 3,
+    onIdleClientError,
   });
   const db = new Kysely<Database>({ dialect: new PostgresDialect({ pool }) });
   const auth = new AuthService({
@@ -36,7 +42,7 @@ async function main(): Promise<void> {
     probe: createDatabaseProbe(db, config.dbReadyTimeoutMs),
     allowedOrigins: authConfig.appOrigins,
     trustedProxies: authConfig.trustedProxies,
-    auth: { service: auth, db },
+    auth: { service: auth, db, platformDb },
   });
 
   let shuttingDown = false;
@@ -46,7 +52,7 @@ async function main(): Promise<void> {
     app.log.info({ signal }, 'shutting down');
     try {
       await app.close();
-      await db.destroy();
+      await Promise.all([db.destroy(), platformDb.destroy()]);
       process.exit(0);
     } catch (error) {
       app.log.error({ err: error }, 'error during shutdown');
@@ -60,12 +66,10 @@ async function main(): Promise<void> {
   // A role problem is fatal immediately; an unreachable database is retried for a while.
   try {
     await waitForSafeRuntimeRole(db, app.log);
+    await waitForSafeRuntimeRole(platformDb, app.log, { purpose: 'platform' });
   } catch (error) {
     if (error instanceof UnsafeRuntimeRoleError) {
-      app.log.fatal(
-        { violations: error.violations },
-        'database: unsafe runtime role, refusing to start',
-      );
+      app.log.fatal({ violations: error.violations }, 'database: unsafe role, refusing to start');
       process.exit(1);
     }
     throw error;

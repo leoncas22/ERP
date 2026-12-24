@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { sql, type Transaction } from 'kysely';
 import type { Database } from '../db/schema.js';
 import { containsSecretPattern } from '../kernel/classification.js';
@@ -41,7 +42,6 @@ export interface AuditEvent {
 
 export interface AuditWriteResult {
   id: string;
-  occurredAt: Date;
   redaction: RedactionReport;
 }
 
@@ -53,7 +53,8 @@ export class AuditWriteError extends Error {
       | 'INVALID_ACTOR'
       | 'INVALID_ACTION'
       | 'INVALID_CORRELATION_ID'
-      | 'INVALID_COMPANY_ID',
+      | 'INVALID_COMPANY_ID'
+      | 'INVALID_TENANT_ID',
   ) {
     super(`audit: ${code}`);
     this.name = 'AuditWriteError';
@@ -63,7 +64,7 @@ export class AuditWriteError extends Error {
 const ACTION = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){1,3}$/;
 const MAX_USER_AGENT = 512;
 
-function checkActor(actor: Actor): void {
+export function checkActor(actor: Actor): void {
   if (actor.type === 'user') {
     if (!isUuid(actor.id)) throw new AuditWriteError('INVALID_ACTOR');
     if (actor.supportSessionId !== undefined && !isUuid(actor.supportSessionId)) {
@@ -79,13 +80,14 @@ function checkActor(actor: Actor): void {
   }
 }
 
-export async function recordAudit<DB extends Database>(
-  tx: Transaction<DB>,
+/** The checks and the redaction shared by the tenant and the platform audit trail. */
+export function prepareAudit(
+  tx: { isTransaction: boolean },
   policy: AuditPolicy,
   actor: Actor,
   context: AuditRequestContext,
-  event: AuditEvent,
-): Promise<AuditWriteResult> {
+  event: Pick<AuditEvent, 'action' | 'targetId' | 'before' | 'after' | 'metadata'>,
+) {
   if (!isDefinedAuditPolicy(policy)) throw new AuditWriteError('UNDEFINED_POLICY');
   if (!tx.isTransaction) throw new AuditWriteError('NOT_IN_TRANSACTION');
   checkActor(actor);
@@ -93,10 +95,6 @@ export async function recordAudit<DB extends Database>(
   if (!CORRELATION_ID.test(context.correlationId)) {
     throw new AuditWriteError('INVALID_CORRELATION_ID');
   }
-  if (event.companyId !== undefined && event.companyId !== null && !isUuid(event.companyId)) {
-    throw new AuditWriteError('INVALID_COMPANY_ID');
-  }
-
   const diff = redactChanges(policy, event.before, event.after);
   const meta = redactMetadata(policy, event.metadata);
   // Client-controlled text: credential-shaped content is replaced like any other value.
@@ -105,16 +103,12 @@ export async function recordAudit<DB extends Database>(
       ? PATTERN_REDACTED
       : context.userAgent.slice(0, MAX_USER_AGENT)
     : null;
-
-  const db = tx as unknown as Transaction<Database>;
-  const row = await db
-    .insertInto('audit.audit_events')
-    .values({
-      company_id: event.companyId ?? null,
+  return {
+    // No role needs to read the record back: the id is made here.
+    row: {
+      id: randomUUID(),
       actor_type: actor.type,
       actor_id: actor.id,
-      on_behalf_of: actor.type === 'service' ? (actor.onBehalfOf ?? null) : null,
-      support_session_id: actor.type === 'user' ? (actor.supportSessionId ?? null) : null,
       action: event.action,
       target_type: policy.entityType,
       target_id: event.targetId ?? null,
@@ -123,15 +117,33 @@ export async function recordAudit<DB extends Database>(
       user_agent: userAgent,
       changes: JSON.stringify(diff.changes),
       metadata: JSON.stringify(meta.metadata),
-    })
-    .returning(['id', 'occurred_at'])
-    .executeTakeFirstOrThrow();
-
-  return {
-    id: row.id,
-    occurredAt: row.occurred_at,
+    },
     redaction: mergeReports(diff.report, meta.report),
   };
+}
+
+export async function recordAudit<DB extends Database>(
+  tx: Transaction<DB>,
+  policy: AuditPolicy,
+  actor: Actor,
+  context: AuditRequestContext,
+  event: AuditEvent,
+): Promise<AuditWriteResult> {
+  if (event.companyId !== undefined && event.companyId !== null && !isUuid(event.companyId)) {
+    throw new AuditWriteError('INVALID_COMPANY_ID');
+  }
+  const { row, redaction } = prepareAudit(tx, policy, actor, context, event);
+  const db = tx as unknown as Transaction<Database>;
+  await db
+    .insertInto('audit.audit_events')
+    .values({
+      ...row,
+      company_id: event.companyId ?? null,
+      on_behalf_of: actor.type === 'service' ? (actor.onBehalfOf ?? null) : null,
+      support_session_id: actor.type === 'user' ? (actor.supportSessionId ?? null) : null,
+    })
+    .execute();
+  return { id: row.id, redaction };
 }
 
 /** Reads the current tenant's audit trail for one target (no UI yet; used by tests/ops). */

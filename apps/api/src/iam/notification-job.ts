@@ -13,6 +13,7 @@ import {
   OWNER_NOTICES,
   type OwnerNotice,
   privilegedRoleMessage,
+  tenantStatusMessage,
 } from '../notifications/messages.js';
 import { hashToken, newOpaqueToken } from './crypto.js';
 import type { ScopedRole } from './role-assignments.js';
@@ -31,6 +32,11 @@ type Tx = Transaction<Database>;
 const MemberSecurity = {
   subjectMembershipId: z.uuid(),
   notice: z.enum(OWNER_NOTICES),
+  occurredAt: z.iso.datetime(),
+};
+
+const TenantStatusChange = {
+  change: z.enum(['suspended', 'reactivated']),
   occurredAt: z.iso.datetime(),
 };
 
@@ -57,6 +63,13 @@ const Data = z.discriminatedUnion('kind', [
       kind: z.literal('member_security'),
       recipientMembershipId: z.uuid(),
       ...MemberSecurity,
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('tenant_status'),
+      recipientMembershipId: z.uuid(),
+      ...TenantStatusChange,
     })
     .strict(),
 ]);
@@ -184,14 +197,39 @@ async function prepareMemberSecurity(
   };
 }
 
+async function prepareTenantStatus(
+  { tx }: TenantJobContext,
+  data: {
+    recipientMembershipId: string;
+    change: 'suspended' | 'reactivated';
+    occurredAt: string;
+  },
+): Promise<Prepared | null> {
+  const to = await person(tx, data.recipientMembershipId);
+  if (to?.status !== 'ACTIVE') return null;
+  const tenant = await tenantOf(tx);
+  return {
+    message: () =>
+      tenantStatusMessage({
+        to: to.email,
+        language: to.preferred_language,
+        tenantName: tenant.name,
+        change: data.change,
+        occurredAt: new Date(data.occurredAt),
+      }),
+  };
+}
+
 export const notificationSend = defineTenantEffectJob({
   name: 'notification.send',
+  runsWhenSuspended: true,
   data: Data,
   // Backoff e^1 … e^9 seconds: retries for about three and a half hours.
   maxAttempts: 10,
   prepare: (ctx, data) => {
     if (data.kind === 'invitation') return prepareInvitation(ctx, data);
     if (data.kind === 'member_security') return prepareMemberSecurity(ctx, data);
+    if (data.kind === 'tenant_status') return prepareTenantStatus(ctx, data);
     return preparePrivilegedRole(ctx, data);
   },
   perform: (services, prepared: Prepared) => services.mail.send(prepared.message(services.baseUrl)),
@@ -213,9 +251,15 @@ export const notificationSend = defineTenantEffectJob({
     }
     await recordAudit(ctx.tx, notificationAuditPolicy, ctx.actor, audit, {
       action: 'iam.notification.email_sent',
-      targetId: data.subjectMembershipId,
+      targetId:
+        data.kind === 'tenant_status' ? data.recipientMembershipId : data.subjectMembershipId,
       metadata: {
-        kind: data.kind === 'member_security' ? data.notice : data.kind,
+        kind:
+          data.kind === 'member_security'
+            ? data.notice
+            : data.kind === 'tenant_status'
+              ? `tenant_${data.change}`
+              : data.kind,
         recipient_membership_id: data.recipientMembershipId,
       },
     });
@@ -240,6 +284,7 @@ async function activeOwners(tx: Tx): Promise<string[]> {
  */
 export const ownersSecurityNotice = defineTenantJob({
   name: 'notification.owners',
+  runsWhenSuspended: true,
   data: z.object(MemberSecurity).strict(),
   async run(ctx, data) {
     for (const id of await activeOwners(ctx.tx)) {
@@ -248,6 +293,23 @@ export const ownersSecurityNotice = defineTenantJob({
         ctx.tx,
         notificationSend,
         { kind: 'member_security', recipientMembershipId: id, ...data },
+        { correlationId: ctx.correlationId },
+      );
+    }
+  },
+});
+
+/** FR-ORG-04: queued by the platform, which cannot see who the Owners are. */
+export const tenantStatusNotice = defineTenantJob({
+  name: 'notification.tenant_status',
+  runsWhenSuspended: true,
+  data: z.object(TenantStatusChange).strict(),
+  async run(ctx, data) {
+    for (const id of await activeOwners(ctx.tx)) {
+      await enqueueTenantJob(
+        ctx.tx,
+        notificationSend,
+        { kind: 'tenant_status', recipientMembershipId: id, ...data },
         { correlationId: ctx.correlationId },
       );
     }

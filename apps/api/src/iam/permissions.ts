@@ -39,6 +39,7 @@ const ROWS = {
   'platform.support_access.request': ['P', 'G.........'],
   'platform.mfa_reset.initiate': ['P', 'G.........'],
   'platform.mfa_reset.approve': ['P', 'G.........'],
+  'platform.identity.email_change': ['P', 'G.........'],
   'platform.audit.view': ['P', 'G.........'],
   'platform.integrity.view': ['P', 'G.........'],
   // 4.2 Tenant administration and identity
@@ -162,7 +163,7 @@ export function isPermissionCode(value: string): value is PermissionCode {
   return Object.hasOwn(ROWS, value);
 }
 
-/** Roles a tenant membership can hold (05 §2). PSA and SYS are platform roles (P0.5e). */
+/** Roles a tenant membership can hold (05 §2). PSA and SYS belong to the platform. */
 export const TENANT_ROLES = ['TO', 'TA', 'CM', 'PUR', 'WH', 'SAL', 'FIN', 'AUD', 'AUDX'] as const;
 export type TenantRole = (typeof TENANT_ROLES)[number];
 
@@ -183,7 +184,7 @@ export const ASSIGNABLE_SCOPES: Readonly<Record<TenantRole, readonly ScopeLevel[
   AUDX: ['T', 'C', 'B', 'W'],
 };
 
-/** Roles that make MFA mandatory (IAM-06; platform roles join in P0.5e). */
+/** Tenant roles that make MFA mandatory (IAM-06). Platform operators always need it. */
 export const MFA_REQUIRED_ROLES: readonly TenantRole[] = ['TO', 'TA'];
 
 export type GrantKind = 'grant' | 'approval';
@@ -199,6 +200,11 @@ export function grantOf(role: TenantRole, permission: PermissionCode): GrantKind
   if (marker === 'A') return 'approval';
   if (marker === 'X') return role === 'AUDX' ? 'grant' : null;
   return null;
+}
+
+/** Whether platform operators (PSA) hold a permission. They hold platform permissions only. */
+export function operatorHolds(permission: PermissionCode): boolean {
+  return ROWS[permission][1][MATRIX_COLUMNS.indexOf('PSA')] === 'G';
 }
 
 /** Every permission a role holds, in catalog order. */

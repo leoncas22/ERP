@@ -7,6 +7,7 @@ import { type Kysely, sql } from 'kysely';
  * - superuser or BYPASSRLS;
  * - owner of any schema or relation outside the system catalogs (owners can disable RLS);
  * - member of any role that is a superuser, has BYPASSRLS or owns such objects.
+ * The API's second connection must be exactly app_platform, under the same rules.
  */
 
 export interface RuntimeRoleReport {
@@ -67,7 +68,12 @@ export async function inspectRuntimeRole<DB>(db: Kysely<DB>): Promise<RuntimeRol
   };
 }
 
-export function runtimeRoleViolations(r: RuntimeRoleReport): string[] {
+export type ConnectionPurpose = 'runtime' | 'platform';
+
+export function runtimeRoleViolations(
+  r: RuntimeRoleReport,
+  purpose: ConnectionPurpose = 'runtime',
+): string[] {
   const v: string[] = [];
   if (r.superuser) v.push('role is a superuser');
   if (r.bypassRls) v.push('role has BYPASSRLS');
@@ -78,15 +84,23 @@ export function runtimeRoleViolations(r: RuntimeRoleReport): string[] {
   }
   // The migration owner and the platform role have their own narrow purposes; neither is
   // ever the application's ordinary database role (PO instruction 2026-12-18).
-  if (NON_RUNTIME_ROLES.has(r.role)) v.push(`role ${r.role} must not be used as the runtime role`);
+  if (purpose === 'runtime' && NON_RUNTIME_ROLES.has(r.role)) {
+    v.push(`role ${r.role} must not be used as the runtime role`);
+  }
+  if (purpose === 'platform' && r.role !== 'app_platform') {
+    v.push(`role ${r.role} must not be used as the platform role`);
+  }
   return v;
 }
 
 const NON_RUNTIME_ROLES = new Set(['app_owner', 'app_platform']);
 
-export async function assertRuntimeRoleIsSafe<DB>(db: Kysely<DB>): Promise<RuntimeRoleReport> {
+export async function assertRuntimeRoleIsSafe<DB>(
+  db: Kysely<DB>,
+  purpose: ConnectionPurpose = 'runtime',
+): Promise<RuntimeRoleReport> {
   const report = await inspectRuntimeRole(db);
-  const violations = runtimeRoleViolations(report);
+  const violations = runtimeRoleViolations(report, purpose);
   if (violations.length > 0) throw new UnsafeRuntimeRoleError(violations);
   return report;
 }
@@ -104,17 +118,17 @@ interface StartupLogger {
 export async function waitForSafeRuntimeRole<DB>(
   db: Kysely<DB>,
   log: StartupLogger,
-  opts: { attempts?: number; delayMs?: number } = {},
+  opts: { attempts?: number; delayMs?: number; purpose?: ConnectionPurpose } = {},
 ): Promise<RuntimeRoleReport> {
   const attempts = opts.attempts ?? 30;
   for (let i = 1; ; i++) {
     try {
-      const report = await assertRuntimeRoleIsSafe(db);
-      log.info({ role: report.role }, 'database: runtime role check passed');
+      const report = await assertRuntimeRoleIsSafe(db, opts.purpose);
+      log.info({ role: report.role }, 'database: role check passed');
       return report;
     } catch (error) {
       if (error instanceof UnsafeRuntimeRoleError || i >= attempts) throw error;
-      log.warn({ err: error, attempt: i }, 'database: runtime role check failed, retrying');
+      log.warn({ err: error, attempt: i }, 'database: role check failed, retrying');
       await new Promise((r) => setTimeout(r, opts.delayMs ?? 2000));
     }
   }

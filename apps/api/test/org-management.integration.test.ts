@@ -20,6 +20,7 @@ import { createCompany, createWarehouse } from '../src/tenancy/organization.js';
 import { provisionTenant } from '../src/tenancy/tenant-registry.js';
 import { Browser, errorCode, TEST_ORIGIN } from './support/browser.js';
 import { integrationDb } from './support/integration.js';
+import { setTenantStatus } from './support/tenants.js';
 
 /**
  * P0.5b organization management against real PostgreSQL through HTTP (10 §4): create, update,
@@ -1235,11 +1236,7 @@ describe.skipIf(!it_db)('organization management (real PostgreSQL)', () => {
 
     it('a suspended tenant accepts no organization command (AZ-07)', async () => {
       const c = await newCompany();
-      await platform
-        .updateTable('tenancy.tenants')
-        .set({ status: 'SUSPENDED' })
-        .where('id', '=', tenantA)
-        .execute();
+      await setTenantStatus(platform, tenantA, 'ACTIVE', 'SUSPENDED');
       try {
         const r = await ownerA.patch(`/api/v1/org/companies/${c.id}`, {
           version: 1,
@@ -1248,11 +1245,7 @@ describe.skipIf(!it_db)('organization management (real PostgreSQL)', () => {
         expect(r.statusCode).toBe(403);
         expect(errorCode(r)).toBe('TENANT_SUSPENDED');
       } finally {
-        await platform
-          .updateTable('tenancy.tenants')
-          .set({ status: 'PROVISIONED' })
-          .where('id', '=', tenantA)
-          .execute();
+        await setTenantStatus(platform, tenantA, 'ACTIVE');
       }
     });
   });

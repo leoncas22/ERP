@@ -15,6 +15,10 @@ const EnvSchema = z.object({
     .string()
     .min(1, 'DATABASE_URL is required')
     .refine((v) => /^postgres(ql)?:\/\//.test(v), 'DATABASE_URL must be a postgres:// URL'),
+  /** Registry and platform administration: the role app_platform (08 §5.5). */
+  DATABASE_PLATFORM_URL: z
+    .string({ error: 'DATABASE_PLATFORM_URL is required' })
+    .refine((v) => /^postgres(ql)?:\/\//.test(v), 'must be a postgres:// URL'),
   DB_READY_TIMEOUT_MS: z.coerce.number().int().min(100).max(30000).default(2000),
   APP_VERSION: z.string().min(1).default('0.1.0'),
 });
@@ -25,6 +29,7 @@ export type AppConfig = Readonly<{
   port: number;
   logLevel: string;
   databaseUrl: string;
+  platformDatabaseUrl: string;
   dbReadyTimeoutMs: number;
   version: string;
 }>;
@@ -155,6 +160,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     port: e.API_PORT,
     logLevel: e.LOG_LEVEL,
     databaseUrl: e.DATABASE_URL,
+    platformDatabaseUrl: e.DATABASE_PLATFORM_URL,
     dbReadyTimeoutMs: e.DB_READY_TIMEOUT_MS,
     version: e.APP_VERSION,
   });

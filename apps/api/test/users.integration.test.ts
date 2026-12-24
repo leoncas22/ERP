@@ -23,7 +23,7 @@ import { provisionTenant } from '../src/tenancy/tenant-registry.js';
 import { Browser, errorCode, TEST_ORIGIN } from './support/browser.js';
 import { integrationDb, pgFailure, SQLSTATE } from './support/integration.js';
 import { mailbox } from './support/mailbox.js';
-import { people, type Person, TEST_PASSWORD } from './support/tenants.js';
+import { people, type Person, setTenantStatus, TEST_PASSWORD } from './support/tenants.js';
 
 /**
  * P0.5c users, invitations, role administration and email against real PostgreSQL through HTTP
@@ -222,6 +222,7 @@ describe.skipIf(!it_db)('users and invitations (real PostgreSQL and worker)', ()
         email,
         expiresAt: inv.expiresAt,
         accountExists: false,
+        displayName: null,
       });
       const missing = await accept(b, token, {});
       expect(fields(missing).map((f) => f.field)).toEqual(['displayName', 'password']);
@@ -487,11 +488,7 @@ describe.skipIf(!it_db)('users and invitations (real PostgreSQL and worker)', ()
     it('a suspended tenant neither invites nor accepts (AZ-07)', async () => {
       const o = await newTenant();
       const { token } = await invited(o.b, address(), wh(o));
-      await platform
-        .updateTable('tenancy.tenants')
-        .set({ status: 'SUSPENDED' })
-        .where('id', '=', o.id)
-        .execute();
+      await setTenantStatus(platform, o.id, 'ACTIVE', 'SUSPENDED');
       expect(errorCode(await accept(new Browser(app), token))).toBe('TENANT_SUSPENDED');
       expect(errorCode(await invite(o.b, address(), wh(o)))).toBe('TENANT_SUSPENDED');
       const patch = await o.b.patch('/api/v1/tenant/security', {

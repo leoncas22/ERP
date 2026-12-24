@@ -132,6 +132,7 @@ export const SECURITY_NOTICES = [
   'recovery_used',
   'recovery_renewed',
   'recovery_locked',
+  'email_changed',
 ] as const;
 export type SecurityNotice = (typeof SECURITY_NOTICES)[number];
 
@@ -142,25 +143,48 @@ export const OWNER_NOTICES = [
   'factor_replaced',
   'recovery_used',
   'recovery_locked',
+  'email_changed',
 ] as const satisfies readonly SecurityNotice[];
 export type OwnerNotice = (typeof OWNER_NOTICES)[number];
 export const isOwnerNotice = (n: SecurityNotice): n is OwnerNotice =>
   (OWNER_NOTICES as readonly SecurityNotice[]).includes(n);
 
-/** To the person. No link: a security email with a link looks like the phishing it warns of. */
+/**
+ * To the person. No link: a security email with a link looks like the phishing it warns of.
+ * `former`: to an address the account had before. It cannot reset the password any more, so it
+ * gets other advice.
+ */
 export function securityMessage(input: {
   to: string;
   language: Language;
   notice: SecurityNotice;
   occurredAt: Date;
+  former?: boolean;
 }): MailMessage {
-  const { language, notice } = input;
+  const { language, notice, former = false } = input;
   const at = formatTime(input.occurredAt, language);
   const t = (key: string) => translator.t(language, `mail.security.${key}`, { at });
+  const text = former && notice === 'email_changed' ? 'former_changed' : `${notice}.text`;
   return compose(input.to, language, t(`${notice}.title`), [
-    { text: t(`${notice}.text`) },
-    { text: t('advice') },
+    { text: t(text) },
+    ...(former && notice !== 'email_changed' ? [{ text: t('former_reason') }] : []),
+    { text: t(former ? 'former_advice' : 'advice') },
   ]);
+}
+
+/** FR-ORG-04: the Owners learn that their tenant was suspended or works again. */
+export function tenantStatusMessage(input: {
+  to: string;
+  language: Language;
+  tenantName: string;
+  change: 'suspended' | 'reactivated';
+  occurredAt: Date;
+}): MailMessage {
+  const { language } = input;
+  const vars = { tenant: line(input.tenantName), at: formatTime(input.occurredAt, language) };
+  const t = (key: string) =>
+    translator.t(language, `mail.tenantStatus.${input.change}.${key}`, vars);
+  return compose(input.to, language, t('title'), [{ text: t('text') }, { text: t('advice') }]);
 }
 
 /** To an Owner, about somebody in their tenant. Never names the person's other tenants. */

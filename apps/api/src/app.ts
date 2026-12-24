@@ -20,6 +20,7 @@ import type { AuthService } from './iam/service.js';
 import { createTranslator, type Language, resolveLanguage } from './i18n/index.js';
 import { AppError, type ErrorCode } from './kernel/errors.js';
 import { loggerOptions } from './kernel/logging.js';
+import { platformRoutes } from './platform/routes.js';
 import { healthRoutes } from './routes/health.js';
 
 declare module 'fastify' {
@@ -45,7 +46,13 @@ export interface AppDeps {
    */
   trustedProxies?: readonly string[];
   /** Authentication (P0.4). Absent in tests of the bare runtime. */
-  auth?: { service: AuthService; db: Kysely<Database>; now?: () => Date };
+  auth?: {
+    service: AuthService;
+    db: Kysely<Database>;
+    /** Connection of the app_platform role; without it there are no platform routes. */
+    platformDb?: Kysely<Database>;
+    now?: () => Date;
+  };
 }
 
 export const CORRELATION_HEADER = 'x-correlation-id';
@@ -121,6 +128,8 @@ export function buildApp(deps: AppDeps): FastifyInstance {
           userRoutes(scoped, { auth: deps.auth!.service, db: deps.auth!.db });
           orgRoutes(scoped, { auth: deps.auth!.service, db: deps.auth!.db });
           orgAdminRoutes(scoped, { auth: deps.auth!.service, db: deps.auth!.db });
+          const { service, db, platformDb } = deps.auth!;
+          if (platformDb) platformRoutes(scoped, { auth: service, db, platformDb });
           next();
         });
       }

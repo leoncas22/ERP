@@ -60,6 +60,8 @@ export const securityEventPolicy: AuditPolicy = defineAuditPolicy({
     limiter: { classification: 'INTERNAL' },
     // Which notice was emailed, e.g. "password_changed" (never the address or the link).
     kind: { classification: 'INTERNAL' },
+    // The notice went to an address the person had before.
+    former_address: { classification: 'INTERNAL' },
     // Masked email of an attempt on an unknown account (RESTRICTED: personal data).
     attempted_email: { classification: 'RESTRICTED', restricted: 'mask' },
   },

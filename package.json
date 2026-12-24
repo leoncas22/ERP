@@ -19,6 +19,7 @@
     "db:setup": "npm run db:setup -w @stockwise/api",
     "db:migrate": "npm run db:migrate -w @stockwise/api",
     "db:status": "npm run db:status -w @stockwise/api",
+    "platform:operator": "npm run platform:operator -w @stockwise/api --",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "lint": "eslint . --max-warnings 0",

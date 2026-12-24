@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { type Kysely } from 'kysely';
 import { Secret } from 'otpauth';
 import { expect } from 'vitest';
-import type { Database } from '../../src/db/schema.js';
+import type { Database, TenantStatus } from '../../src/db/schema.js';
 import { establishTenantContext, withTenantTransaction } from '../../src/db/tenant-context.js';
 import { hashPassword } from '../../src/iam/password.js';
 import type { TenantRole } from '../../src/iam/permissions.js';
@@ -15,6 +15,21 @@ import { Browser } from './browser.js';
 /** People and sign-in for integration tests: random users with roles, signed in over HTTP. */
 
 export const TEST_PASSWORD = `Synthetic pass ${randomBytes(6).toString('hex')} phrase`; // secret-scan:allow (random per run)
+
+/** Walks a tenant through statuses directly in the registry (no commands, no audit). */
+export async function setTenantStatus(
+  platform: Kysely<Database>,
+  tenantId: string,
+  ...statuses: TenantStatus[]
+): Promise<void> {
+  for (const status of statuses) {
+    await platform
+      .updateTable('tenancy.tenants')
+      .set({ status })
+      .where('id', '=', tenantId)
+      .execute();
+  }
+}
 
 export interface Person {
   identityId: string;

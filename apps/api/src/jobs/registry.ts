@@ -1,6 +1,11 @@
 import { z } from 'zod';
+import { emailChanged } from '../iam/email-change.js';
 import { identityEmail } from '../iam/identity-mail.js';
-import { notificationSend, ownersSecurityNotice } from '../iam/notification-job.js';
+import {
+  notificationSend,
+  ownersSecurityNotice,
+  tenantStatusNotice,
+} from '../iam/notification-job.js';
 import { defineSystemJob, type JobDefinition } from './define.js';
 
 /**
@@ -23,5 +28,7 @@ export const PRODUCTION_JOBS: readonly JobDefinition[] = [
   systemPing,
   notificationSend,
   ownersSecurityNotice,
+  tenantStatusNotice,
   identityEmail,
+  emailChanged,
 ];

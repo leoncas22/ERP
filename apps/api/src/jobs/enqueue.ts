@@ -115,13 +115,36 @@ export async function enqueueForOwnTenant<S extends z.ZodType>(
   return addTenantJob(tx, job, tenantId, data, opts);
 }
 
-async function addTenantJob<S extends z.ZodType>(
-  db: Transaction<Database>,
-  job: TenantJobDefinition<S> | TenantEffectJobDefinition<S>,
+/**
+ * Adds a job from a transaction of the platform role, which has no access to the queue. The
+ * database function accepts only the few jobs that platform actions need (0010).
+ */
+export async function enqueuePlatformJob<S extends z.ZodType>(
+  tx: Transaction<Database>,
+  job: TenantJobDefinition<S> | TenantEffectJobDefinition<S> | SystemJobDefinition<S>,
+  tenantId: string | null,
+  data: z.input<S>,
+  opts: { correlationId: string; initiatingActorId?: string },
+): Promise<{ jobId: string }> {
+  if (!tx.isTransaction) throw new JobEnqueueError('NOT_IN_TRANSACTION', job.name);
+  if ((tenantId === null) !== (job.scope === 'system')) {
+    throw new JobEnqueueError('INVALID_INPUT', job.name);
+  }
+  const envelope = tenantId
+    ? tenantEnvelope(job, tenantId, data, opts)
+    : systemEnvelope(job, data, opts.correlationId);
+  const r = await sql<{ id: string }>`
+    select kernel.enqueue_platform_job(
+      ${job.name}, ${JSON.stringify(envelope)}::json, ${job.maxAttempts}::int) as id`.execute(tx);
+  return { jobId: r.rows[0]!.id };
+}
+
+function tenantEnvelope<S extends z.ZodType>(
+  job: { name: string; data: S },
   tenantId: string,
   data: z.input<S>,
-  opts: EnqueueOptions,
-): Promise<{ jobId: string }> {
+  opts: Pick<EnqueueOptions, 'correlationId' | 'initiatingActorId' | 'companyId'>,
+): TenantEnvelope {
   if (!CORRELATION_ID.test(opts.correlationId))
     throw new JobEnqueueError('INVALID_INPUT', job.name);
   if (opts.initiatingActorId !== undefined && !isUuid(opts.initiatingActorId)) {
@@ -130,15 +153,33 @@ async function addTenantJob<S extends z.ZodType>(
   if (opts.companyId !== undefined && !isUuid(opts.companyId)) {
     throw new JobEnqueueError('INVALID_INPUT', job.name);
   }
-  const value = validData(job, data);
-  const envelope: TenantEnvelope = {
+  return {
     v: 1,
     tenantId,
     correlationId: opts.correlationId,
-    data: value,
+    data: validData(job, data),
     ...(opts.companyId ? { companyId: opts.companyId } : {}),
     ...(opts.initiatingActorId ? { initiatingActorId: opts.initiatingActorId } : {}),
   };
+}
+
+function systemEnvelope<S extends z.ZodType>(
+  job: { name: string; data: S },
+  data: z.input<S>,
+  correlationId: string,
+): SystemEnvelope {
+  if (!CORRELATION_ID.test(correlationId)) throw new JobEnqueueError('INVALID_INPUT', job.name);
+  return { v: 1, correlationId, data: validData(job, data) };
+}
+
+async function addTenantJob<S extends z.ZodType>(
+  db: Transaction<Database>,
+  job: TenantJobDefinition<S> | TenantEffectJobDefinition<S>,
+  tenantId: string,
+  data: z.input<S>,
+  opts: EnqueueOptions,
+): Promise<{ jobId: string }> {
+  const envelope = tenantEnvelope(job, tenantId, data, opts);
   const jobKey = opts.jobKey === undefined ? undefined : `${tenantId}:${job.name}:${opts.jobKey}`;
   const jobId = await addJob(db, job.name, envelope, job.maxAttempts, opts.runAt, jobKey);
   return { jobId };
@@ -150,13 +191,7 @@ export async function enqueueSystemJob<S extends z.ZodType, DB extends Database>
   data: z.input<S>,
   opts: { correlationId: string; runAt?: Date; jobKey?: string },
 ): Promise<{ jobId: string }> {
-  if (!CORRELATION_ID.test(opts.correlationId))
-    throw new JobEnqueueError('INVALID_INPUT', job.name);
-  const envelope: SystemEnvelope = {
-    v: 1,
-    correlationId: opts.correlationId,
-    data: validData(job, data),
-  };
+  const envelope = systemEnvelope(job, data, opts.correlationId);
   const jobKey = opts.jobKey === undefined ? undefined : `system:${job.name}:${opts.jobKey}`;
   const jobId = await addJob(
     db as unknown as Kysely<Database>,

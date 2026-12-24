@@ -6,7 +6,7 @@ import {
 } from '../audit/security-events.js';
 import type { AuditRequestContext } from '../audit/writer.js';
 import { withIdentityTransaction } from '../db/identity-context.js';
-import type { Database, SessionAuthState, TenantStatus } from '../db/schema.js';
+import type { Database, PlatformRoleCode, SessionAuthState, TenantStatus } from '../db/schema.js';
 import { establishTenantContext, withTenantTransaction } from '../db/tenant-context.js';
 import { enqueueSystemJob } from '../jobs/enqueue.js';
 import { AppError } from '../kernel/errors.js';
@@ -33,6 +33,7 @@ import { assertTenantWritable } from '../tenancy/management.js';
 import { identityEmail, notifySecurity } from './identity-mail.js';
 import { consumeInvitation, findInvitation, type FoundInvitation } from './invitations.js';
 import { consumeReset, findReset, insertResetRequest } from './password-reset.js';
+import { platformRoleOf } from './platform-operators.js';
 import type { RateLimitName } from './policy.js';
 import type { AttemptLimiter } from './rate-limit.js';
 import { holdsPrivilegedRole } from './role-assignments.js';
@@ -87,6 +88,8 @@ export interface InvitationPreview {
   expiresAt: string;
   /** Whether to sign in or to create an account. */
   accountExists: boolean;
+  /** A suggestion for the new account's name, when the inviter gave one. */
+  displayName: string | null;
 }
 
 export interface NewAccount {
@@ -113,6 +116,8 @@ export interface SessionInfo {
   mfa: { enrolled: boolean; required: boolean; recoveryCodesRemaining: number | null };
   memberships: MembershipView[];
   activeTenant: MembershipView | null;
+  /** Platform operators have a console of their own and no tenant (P0.5e). */
+  platformRole: PlatformRoleCode | null;
   expiresAt: string;
 }
 
@@ -177,7 +182,7 @@ export class AuthService {
     parts: string[],
     meta: RequestMeta,
     action: string,
-    who?: { subjectId: string; tenantId: string },
+    who?: { subjectId: string; tenantId: string | null },
   ): Promise<void> {
     const d = await this.limiter.take(name, ...parts);
     if (!d.blocked) return;
@@ -265,7 +270,7 @@ export class AuthService {
     metadata: Record<string, unknown>,
   ): Promise<SignInResult> {
     const enrolled = await this.hasActiveFactor(tx, identityId);
-    const required = await this.mfaRequired(tx);
+    const required = await this.mfaRequired(tx, identityId);
     const state: SessionAuthState = enrolled
       ? 'MFA_PENDING'
       : required
@@ -307,6 +312,14 @@ export class AuthService {
     await this.take('inviteTenant', [tenantId], meta, action, who);
   }
 
+  /** The same limits for an operator who invites Owners; a new tenant has no count yet. */
+  async countOwnerInvitation(session: ActiveSession, tenantId: string | null, meta: RequestMeta) {
+    const who = { subjectId: session.identityId, tenantId };
+    const action = 'iam.invitation.send';
+    await this.take('inviteSender', ['platform', session.identityId], meta, action, who);
+    if (tenantId) await this.take('inviteTenant', [tenantId], meta, action, who);
+  }
+
   /** One answer for unknown, used, replaced and expired links (US-IAM-06 AC2). */
   private async invalidLink(action: string, reason: string, meta: RequestMeta): Promise<never> {
     await this.audit(this.db, anonymous, meta, {
@@ -346,6 +359,7 @@ export class AuthService {
       email: inv.email,
       expiresAt: inv.expiresAt.toISOString(),
       accountExists: (await this.identityByEmail(inv.email)) !== undefined,
+      displayName: inv.inviteeName,
     };
   }
 
@@ -376,7 +390,7 @@ export class AuthService {
       consumeInvitation(tx, { invitationId: inv.id, token, now, ctx: meta, identity });
     const inTenant = (fn: (tx: Transaction<Database>) => Promise<void>) =>
       withTenantTransaction(this.db, this.invitedTenant(inv), async (tx) => {
-        await assertTenantWritable(tx);
+        await assertTenantWritable(tx, { activating: true });
         await fn(tx);
       }).catch((error: unknown) => {
         const e = error as { code?: unknown; constraint?: unknown };
@@ -385,6 +399,8 @@ export class AuthService {
           throw new AppError('CONCURRENT_UPDATE');
         if (e.code === '23505' && e.constraint === 'memberships_identity_key')
           throw new AppError('LINK_INVALID');
+        // A platform operator never belongs to a tenant (09 §5.15).
+        if (e.constraint === 'member_not_platform_operator') throw new AppError('FORBIDDEN');
         throw error;
       });
 
@@ -397,7 +413,9 @@ export class AuthService {
       return withIdentityTransaction(this.db, existing.id, async (tx) => {
         const enrolled = await this.hasActiveFactor(tx, existing.id);
         const state: SessionAuthState =
-          !enrolled && (await this.mfaRequired(tx)) ? 'MFA_ENROLLMENT_REQUIRED' : 'AUTHENTICATED';
+          !enrolled && (await this.mfaRequired(tx, existing.id))
+            ? 'MFA_ENROLLMENT_REQUIRED'
+            : 'AUTHENTICATED';
         const tokens = await reissueTokens(
           tx,
           session,
@@ -1018,7 +1036,11 @@ export class AuthService {
    */
   async tenantContextFor(session: ActiveSession) {
     this.requireAuthenticated(session);
-    if (!session.activeTenantId) throw new AppError('TENANT_SELECTION_REQUIRED');
+    if (!session.activeTenantId) {
+      // AZ-09: for an operator there is no tenant to choose, so tenant data does not exist.
+      if (await platformRoleOf(this.db, session.identityId)) throw new AppError('NOT_FOUND');
+      throw new AppError('TENANT_SELECTION_REQUIRED');
+    }
     const tenantId = session.activeTenantId;
     const ok = await withIdentityTransaction(this.db, session.identityId, (tx) =>
       tx
@@ -1047,7 +1069,7 @@ export class AuthService {
         .where('status', '=', 'ACTIVE')
         .execute();
       const enrolled = await this.hasActiveFactor(tx, session.identityId);
-      const required = await this.mfaRequired(tx);
+      const required = await this.mfaRequired(tx, session.identityId);
       const remaining = enrolled
         ? Number(
             (
@@ -1102,8 +1124,45 @@ export class AuthService {
       },
       memberships,
       activeTenant: memberships.find((m) => m.tenantId === session.activeTenantId) ?? null,
+      platformRole:
+        session.state === 'AUTHENTICATED'
+          ? await platformRoleOf(this.db, session.identityId)
+          : null,
       expiresAt: session.absoluteExpiresAt.toISOString(),
     };
+  }
+
+  // ---- platform operators (P0.5e) --------------------------------------------------------
+
+  /**
+   * The operator behind a session, or null for everybody else. Needs a finished sign-in with a
+   * second factor (BR-TEN-07, IAM-06). The role is read on every call.
+   */
+  async platformRole(session: ActiveSession): Promise<PlatformRoleCode | null> {
+    this.requireAuthenticated(session);
+    const role = await platformRoleOf(this.db, session.identityId);
+    if (role && !session.mfaVerifiedAt) throw new AppError('MFA_REQUIRED');
+    return role;
+  }
+
+  /** A fresh authenticator code for one sensitive action (P0.5 plan §4). Used up either way. */
+  async stepUp(session: ActiveSession, code: string, meta: RequestMeta): Promise<void> {
+    this.requireAuthenticated(session);
+    const action = 'iam.mfa.step_up';
+    await this.guard('totp', [session.identityId], meta, session.identityId, action);
+    const ok = await withIdentityTransaction(this.db, session.identityId, async (tx) => {
+      const step = await this.consumeTotp(tx, session.identityId, 'ACTIVE', code, this.now());
+      if (step === null) return false;
+      await this.audit(tx, user(session.identityId), meta, {
+        action,
+        outcome: 'success',
+        subjectId: session.identityId,
+        metadata: { method: 'authenticator' },
+      });
+      return true;
+    });
+    if (!ok) return this.codeFailure('totp', session, meta, action);
+    await this.limiter.reset('totp', session.identityId);
   }
 
   /** FR-IAM-10: the user's UI language, kept on the global identity. */
@@ -1148,12 +1207,13 @@ export class AuthService {
   }
 
   /**
-   * IAM-06: MFA is mandatory for Tenant Owners and Administrators: an ACTIVE membership with a
-   * TO or TA assignment in any tenant (09 §5.11; replaces the interim `privileged` flag).
+   * IAM-06: MFA is mandatory for platform operators, and for Tenant Owners and Administrators:
+   * an ACTIVE membership with a TO or TA assignment in any tenant (09 §5.11).
    * Must run inside withIdentityTransaction: RLS shows only the identity's own memberships and
    * the assignments of those memberships.
    */
-  private async mfaRequired(tx: Transaction<Database>): Promise<boolean> {
+  private async mfaRequired(tx: Transaction<Database>, identityId: string): Promise<boolean> {
+    if (await platformRoleOf(tx, identityId)) return true;
     if (await holdsPrivilegedRole(tx)) return true;
     // FR-IAM-06: a tenant can require it from everyone. RLS shows the settings of the
     // identity's own ACTIVE tenants only. Read at sign-in, so it applies from the next one.

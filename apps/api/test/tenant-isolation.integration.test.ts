@@ -540,9 +540,15 @@ describe.skipIf(!it_db)('tenant isolation (real PostgreSQL, app_runtime role)', 
       );
       expect(ins.message).toMatch(/permission denied for table tenants/);
       const upd = await pgFailure(
-        asA((tx) => tx.updateTable('tenancy.tenants').set({ status: 'ACTIVE' }).execute()),
+        asA((tx) => tx.updateTable('tenancy.tenants').set({ name: 'Renamed' }).execute()),
       );
       expect(upd.message).toMatch(/permission denied for table tenants/);
+      // Activation is the exception (0010), and only with an active Owner.
+      const early = await pgFailure(
+        asA((tx) => tx.updateTable('tenancy.tenants').set({ status: 'ACTIVE' }).execute()),
+      );
+      expect(early.code).toBe(SQLSTATE.insufficientPrivilege);
+      expect(early.message).toMatch(/row-level security policy/);
     });
   });
 

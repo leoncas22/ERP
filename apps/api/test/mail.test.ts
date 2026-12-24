@@ -10,6 +10,7 @@ import {
   privilegedRoleMessage,
   SECURITY_NOTICES,
   securityMessage,
+  tenantStatusMessage,
 } from '../src/notifications/messages.js';
 import { createSmtpTransport } from '../src/notifications/smtp.js';
 
@@ -94,8 +95,47 @@ describe('email texts (UX-L10N-01)', () => {
         expect(m.html).not.toContain('href');
       }
       for (const m of owners) {
-        expect(m.text).toContain('Rina (rina@example.test)');
+        expect(m.text).toMatch(/Rina.*rina@example\.test/);
         expect(m.html).toContain('Toko &lt;A&gt;');
+      }
+    }
+  });
+
+  it('a previous address is told what happened and why, and never to reset the password', () => {
+    const occurredAt = new Date('2027-01-01T18:30:00Z');
+    for (const language of ['en', 'id'] as const) {
+      for (const notice of SECURITY_NOTICES) {
+        const input = { to: 'old@example.test', language, notice, occurredAt };
+        const now = securityMessage(input);
+        const former = securityMessage({ ...input, former: true });
+        expect(former.subject).toBe(now.subject);
+        expect(former.text).not.toBe(now.text);
+        expect(former.text + former.html).not.toMatch(/\{\{|mail\.[a-z]|href|https?:/);
+        expect(former.text).toMatch(/2027.*01[.:]30 WIB/);
+        // Resetting is what the current address is advised to do; this one cannot any more.
+        expect(now.text).toMatch(language === 'en' ? /Forgot your password/ : /Lupa kata sandi/);
+        expect(former.text).not.toMatch(/Forgot your password|Lupa kata sandi/);
+      }
+    }
+  });
+
+  it('Owners learn that their tenant was suspended or works again, without a link', () => {
+    for (const language of ['en', 'id'] as const) {
+      const [off, on] = (['suspended', 'reactivated'] as const).map((change) =>
+        tenantStatusMessage({
+          to: 'o@example.test',
+          language,
+          tenantName: 'Toko <A>',
+          change,
+          occurredAt: new Date('2027-01-01T18:30:00Z'),
+        }),
+      );
+      expect(off!.subject).not.toBe(on!.subject);
+      for (const m of [off!, on!]) {
+        expect(m.subject).toContain('Toko <A>');
+        expect(m.html).toContain('Toko &lt;A&gt;');
+        expect(m.text).toMatch(/2027.*01[.:]30 WIB/);
+        expect(m.text + m.html).not.toMatch(/\{\{|mail\.[a-z]|href/);
       }
     }
   });

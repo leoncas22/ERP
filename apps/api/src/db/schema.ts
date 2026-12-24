@@ -152,6 +152,43 @@ export interface SecurityEventsTable {
   metadata: ColumnType<unknown, string, never>;
 }
 
+/** Append-only (0010). Written by the platform; `changes`/`metadata` are redacted JSON. */
+export interface PlatformEventsTable {
+  id: string;
+  occurred_at: Generated<Date>;
+  actor_type: AuditActorType;
+  actor_id: string;
+  action: string;
+  target_type: string;
+  target_id: string | null;
+  context_tenant_id: string | null;
+  correlation_id: string;
+  ip: string | null;
+  user_agent: string | null;
+  changes: ColumnType<unknown, string, never>;
+  metadata: ColumnType<unknown, string, never>;
+}
+
+export type PlatformRoleCode = 'PSA';
+
+/** Platform operators (0010). Only the owner role can add rows. */
+export interface PlatformRoleAssignmentsTable {
+  id: Generated<string>;
+  identity_id: string;
+  role_code: PlatformRoleCode;
+  created_at: Generated<Date>;
+}
+
+/** Written once per change (0010); the previous address gets notices for 30 days. */
+export interface EmailChangesTable {
+  id: Generated<string>;
+  identity_id: string;
+  previous_email: string;
+  new_email: string;
+  changed_by: string;
+  changed_at: Generated<Date>;
+}
+
 export type OrgUnitStatus = 'ACTIVE' | 'INACTIVE';
 
 interface OrgUnitColumns {
@@ -268,7 +305,9 @@ export interface InvitationsTable {
   tenant_id: Generated<string>;
   id: Generated<string>;
   email: string;
-  message: string | null;
+  message: Nullable<string>;
+  /** Suggested on the accept screen; set for the first Owner only. */
+  invitee_name: Nullable<string>;
   status: Generated<InvitationStatus>;
   /** SHA-256 of the token in the latest email; null until that email is being sent. */
   token_digest: Nullable<Buffer>;
@@ -289,9 +328,9 @@ export interface InvitationRolesTable {
   invitation_id: string;
   role_code: RoleCode;
   scope_level: ScopeLevelCode;
-  company_id: string | null;
-  branch_id: string | null;
-  warehouse_id: string | null;
+  company_id: Nullable<string>;
+  branch_id: Nullable<string>;
+  warehouse_id: Nullable<string>;
 }
 
 /** One row per tenant, created on first use; no row means the defaults. */
@@ -314,6 +353,9 @@ export interface Database {
   'iam.totp_factors': TotpFactorsTable;
   'iam.recovery_codes': RecoveryCodesTable;
   'audit.security_events': SecurityEventsTable;
+  'audit.platform_events': PlatformEventsTable;
+  'iam.platform_role_assignments': PlatformRoleAssignmentsTable;
+  'iam.email_changes': EmailChangesTable;
   'tenancy.companies': CompaniesTable;
   'tenancy.branches': BranchesTable;
   'tenancy.business_units': BusinessUnitsTable;

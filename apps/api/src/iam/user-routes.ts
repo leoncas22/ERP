@@ -33,13 +33,15 @@ const scope = z.discriminatedUnion('level', [
 ]);
 const role = z.object({ role: z.enum(TENANT_ROLES), scope }).strict();
 
+export const emailAddress = z
+  .string()
+  .trim()
+  .max(254)
+  .regex(/^[^@\s]+@[^@\s]+\.[^@\s]+$/, 'invalid_format');
+
 const NewInvitation = z
   .object({
-    email: z
-      .string()
-      .trim()
-      .max(254)
-      .regex(/^[^@\s]+@[^@\s]+\.[^@\s]+$/, 'invalid_format'),
+    email: emailAddress,
     message: z.string().trim().max(500).nullable().optional(),
     roles: z.array(role).min(1).max(50),
   })

@@ -9,11 +9,13 @@ import type { Database } from '../db/schema.js';
 import { establishTenantContext, withTenantTransaction } from '../db/tenant-context.js';
 import { SERVICE_IDENTITIES, serviceActor } from '../kernel/identity.js';
 import { type Logger, sanitizeText } from '../kernel/logging.js';
+import { assertTenantWritable } from '../tenancy/management.js';
 import {
   type EffectServices,
   type JobDefinition,
   type JobInfo,
   SystemEnvelope,
+  type SystemTxJobContext,
   TenantEnvelope,
   type TenantJobContext,
 } from './define.js';
@@ -119,8 +121,9 @@ function wrap(def: JobDefinition, deps: JobRuntimeDeps): Task {
         const tenantEnv = env as TenantEnvelope;
         const ctx = establishTenantContext(tenantEnv.tenantId, 'system-job');
         const inTenant = <T>(fn: (c: TenantJobContext) => Promise<T>) =>
-          withTenantTransaction(deps.db, ctx, (tx) =>
-            fn({
+          withTenantTransaction(deps.db, ctx, async (tx) => {
+            if (!def.runsWhenSuspended) await assertTenantWritable(tx); // SY-05
+            return fn({
               tx,
               tenantId: tenantEnv.tenantId,
               ...(tenantEnv.companyId ? { companyId: tenantEnv.companyId } : {}),
@@ -128,8 +131,8 @@ function wrap(def: JobDefinition, deps: JobRuntimeDeps): Task {
               actor: serviceActor(SERVICE_IDENTITIES.jobRuntime, tenantEnv.initiatingActorId),
               logger: log,
               job,
-            }),
-          );
+            });
+          });
         if (def.scope === 'tenant') await inTenant((c) => def.run(c, data.data));
         else await effect(def, inTenant);
       } else {
@@ -139,10 +142,10 @@ function wrap(def: JobDefinition, deps: JobRuntimeDeps): Task {
           logger: log,
           job,
         };
-        if (def.scope === 'system') await def.run(ctx, data.data);
-        else {
-          await effect(def, (fn) => deps.db.transaction().execute((tx) => fn({ ...ctx, tx })));
-        }
+        const inTransaction = <T>(fn: (c: SystemTxJobContext) => Promise<T>) =>
+          deps.db.transaction().execute((tx) => fn({ ...ctx, tx }));
+        if (def.scope === 'system') await inTransaction((c) => def.run(c, data.data));
+        else await effect(def, inTransaction);
       }
       log.info({ durationMs: ms() }, 'job: completed');
     } catch (error) {

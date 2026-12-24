@@ -94,6 +94,11 @@ export const en = {
       'The head-office tax location is required while the company has an NPWP.',
     already_member: 'This person is already a user of the organization.',
     already_invited: 'An open invitation for this address already exists. Resend or revoke it.',
+    mismatch: 'This does not match. Type it exactly as shown.',
+    unchanged: 'The new value is the same as the current one.',
+    unknown_account: 'No account uses this address.',
+    operator_address: 'This address belongs to a platform operator. Use another one.',
+    range_too_long: 'Choose a period of at most 366 days.',
   },
   /** Emails (FR-NOTIF-01, FR-NOTIF-06, FR-IAM-03, FR-IAM-09). */
   mail: {
@@ -139,7 +144,7 @@ export const en = {
       },
       password_reset: {
         title: 'Your password was reset',
-        text: 'A new password was set for your STOCKWISE account on {{at}}, with a link sent to this address. All devices were signed out.',
+        text: 'A new password was set for your STOCKWISE account on {{at}}, with a link sent by email. All devices were signed out.',
       },
       factor_enrolled: {
         title: 'Two-step verification is on',
@@ -161,6 +166,30 @@ export const en = {
         title: 'Too many wrong recovery codes',
         text: 'Somebody who knows your password entered too many wrong recovery codes for your STOCKWISE account. Since {{at}}, recovery codes are refused for up to one hour.',
       },
+      email_changed: {
+        title: 'The email address of your account was changed',
+        text: 'STOCKWISE support changed the sign-in address of your account on {{at}}. This is the new address: use it from now on. All devices were signed out.',
+      },
+      former_changed:
+        'STOCKWISE support changed the sign-in address of your account on {{at}}. This address can no longer be used to sign in or to reset the password. All devices were signed out.',
+      former_reason:
+        'You receive this copy because this address belonged to the account until recently.',
+      former_advice:
+        'If you did not ask for the address to be changed, tell an Owner of your organization and STOCKWISE support at once.',
+    },
+    tenantStatus: {
+      suspended: {
+        title: '{{tenant}} is suspended',
+        text: 'STOCKWISE support suspended {{tenant}} on {{at}}. Everyone can still sign in and read the data, but nothing can be changed.',
+        advice:
+          'You receive this because you are an Owner. Contact STOCKWISE support if you have questions.',
+      },
+      reactivated: {
+        title: '{{tenant}} is active again',
+        text: 'STOCKWISE support reactivated {{tenant}} on {{at}}. All functions work again.',
+        advice:
+          'You receive this because you are an Owner. Contact STOCKWISE support if you have questions.',
+      },
     },
     memberSecurity: {
       title: 'Security notice about a user of {{tenant}}',
@@ -171,6 +200,8 @@ export const en = {
       recovery_used: '{{subject}} ({{email}}) signed in with a recovery code on {{at}}.',
       recovery_locked:
         'Too many wrong recovery codes were entered for {{subject}} ({{email}}). Since {{at}}, recovery codes of this account are refused for up to one hour.',
+      email_changed:
+        'STOCKWISE support changed the sign-in address of {{subject}} to {{email}} on {{at}}.',
       advice:
         'You receive this because you are an Owner of {{tenant}}. If you did not expect this, contact the person. You can disable their access on the Users page.',
     },

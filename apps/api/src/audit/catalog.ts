@@ -150,6 +150,23 @@ export const securitySettingsAuditPolicy = defineAuditPolicy({
   fields: { second_factor_for_all: I },
 });
 
+/** A person's sign-in address, changed by the platform (Q-12). Masked like any address. */
+export const identityAuditPolicy = defineAuditPolicy({
+  entityType: 'iam.identity',
+  fields: { email: { classification: 'RESTRICTED', restricted: 'mask' } },
+  metadata: { reason: I, sessions_revoked: I },
+});
+
+/** Platform operators (PD-03). `account`: "created" or "existing". */
+export const platformOperatorAuditPolicy = defineAuditPolicy({
+  entityType: 'iam.platform_operator',
+  fields: {
+    email: { classification: 'RESTRICTED', restricted: 'mask' },
+    role_code: I,
+  },
+  metadata: { account: I, sessions_revoked: I },
+});
+
 /** Dispatch of security notices that are not invitations (FR-IAM-03). */
 export const notificationAuditPolicy = defineAuditPolicy({
   entityType: 'iam.notification',
@@ -170,4 +187,6 @@ export const AUDIT_POLICIES = [
   invitationAuditPolicy,
   securitySettingsAuditPolicy,
   notificationAuditPolicy,
+  identityAuditPolicy,
+  platformOperatorAuditPolicy,
 ] as const;

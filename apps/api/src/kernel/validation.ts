@@ -36,6 +36,12 @@ export const VALIDATION_CODES = [
   // Users and invitations (P0.5c)
   'already_member',
   'already_invited',
+  // Platform administration (P0.5e)
+  'mismatch',
+  'unchanged',
+  'unknown_account',
+  'operator_address',
+  'range_too_long',
 ] as const;
 export type ValidationCode = (typeof VALIDATION_CODES)[number];
 

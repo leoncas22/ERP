@@ -99,6 +99,11 @@ export const id: Catalog = {
     already_member: 'Orang ini sudah menjadi pengguna organisasi.',
     already_invited:
       'Sudah ada undangan terbuka untuk alamat ini. Kirim ulang atau batalkan undangan itu.',
+    mismatch: 'Tidak cocok. Ketik persis seperti yang ditampilkan.',
+    unchanged: 'Nilai baru sama dengan nilai saat ini.',
+    unknown_account: 'Tidak ada akun dengan alamat ini.',
+    operator_address: 'Alamat ini milik operator platform. Gunakan alamat lain.',
+    range_too_long: 'Pilih rentang paling lama 366 hari.',
   },
   /** Emails (FR-NOTIF-01, FR-NOTIF-06, FR-IAM-03, FR-IAM-09). */
   mail: {
@@ -145,7 +150,7 @@ export const id: Catalog = {
       },
       password_reset: {
         title: 'Kata sandi Anda diatur ulang',
-        text: 'Kata sandi baru dibuat untuk akun STOCKWISE Anda pada {{at}}, melalui tautan yang dikirim ke alamat ini. Semua perangkat telah dikeluarkan.',
+        text: 'Kata sandi baru dibuat untuk akun STOCKWISE Anda pada {{at}}, melalui tautan yang dikirim lewat email. Semua perangkat telah dikeluarkan.',
       },
       factor_enrolled: {
         title: 'Verifikasi dua langkah aktif',
@@ -167,6 +172,30 @@ export const id: Catalog = {
         title: 'Terlalu banyak kode pemulihan yang salah',
         text: 'Seseorang yang mengetahui kata sandi Anda memasukkan terlalu banyak kode pemulihan yang salah untuk akun STOCKWISE Anda. Sejak {{at}}, kode pemulihan ditolak hingga satu jam.',
       },
+      email_changed: {
+        title: 'Alamat email akun Anda diganti',
+        text: 'Dukungan STOCKWISE mengganti alamat masuk akun Anda pada {{at}}. Ini alamat yang baru: gunakan alamat ini mulai sekarang. Semua perangkat telah dikeluarkan.',
+      },
+      former_changed:
+        'Dukungan STOCKWISE mengganti alamat masuk akun Anda pada {{at}}. Alamat ini tidak dapat dipakai lagi untuk masuk atau mengatur ulang kata sandi. Semua perangkat telah dikeluarkan.',
+      former_reason:
+        'Anda menerima salinan ini karena alamat ini belum lama ini masih milik akun tersebut.',
+      former_advice:
+        'Jika Anda tidak meminta penggantian alamat, segera beri tahu Pemilik organisasi Anda dan dukungan STOCKWISE.',
+    },
+    tenantStatus: {
+      suspended: {
+        title: '{{tenant}} ditangguhkan',
+        text: 'Dukungan STOCKWISE menangguhkan {{tenant}} pada {{at}}. Semua orang masih dapat masuk dan membaca data, tetapi tidak ada yang dapat diubah.',
+        advice:
+          'Anda menerima email ini karena Anda adalah Pemilik. Hubungi dukungan STOCKWISE jika ada pertanyaan.',
+      },
+      reactivated: {
+        title: '{{tenant}} aktif kembali',
+        text: 'Dukungan STOCKWISE mengaktifkan kembali {{tenant}} pada {{at}}. Semua fungsi berjalan kembali.',
+        advice:
+          'Anda menerima email ini karena Anda adalah Pemilik. Hubungi dukungan STOCKWISE jika ada pertanyaan.',
+      },
     },
     memberSecurity: {
       title: 'Pemberitahuan keamanan tentang pengguna {{tenant}}',
@@ -177,6 +206,8 @@ export const id: Catalog = {
       recovery_used: '{{subject}} ({{email}}) masuk dengan kode pemulihan pada {{at}}.',
       recovery_locked:
         'Terlalu banyak kode pemulihan yang salah dimasukkan untuk {{subject}} ({{email}}). Sejak {{at}}, kode pemulihan akun ini ditolak hingga satu jam.',
+      email_changed:
+        'Dukungan STOCKWISE mengganti alamat masuk {{subject}} menjadi {{email}} pada {{at}}.',
       advice:
         'Anda menerima email ini karena Anda adalah Pemilik {{tenant}}. Jika ini tidak Anda duga, hubungi orang tersebut. Anda dapat menonaktifkan aksesnya di halaman Pengguna.',
     },

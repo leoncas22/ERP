@@ -1,5 +1,5 @@
 # STOCKWISE local development environment (P0.1; worker P0.3; authentication P0.4;
-# local mail catcher P0.5c).
+# local mail catcher P0.5c; platform administration P0.5e).
 # Usage: cp .env.example .env  (set POSTGRES_PASSWORD), then: docker compose up --build
 name: stockwise
 
@@ -51,6 +51,8 @@ services:
       # Least-privilege runtime role (no superuser, no BYPASSRLS, owns nothing); the API
       # refuses to start otherwise (src/db/runtime-role.ts).
       DATABASE_URL: postgres://app_runtime:${DB_RUNTIME_PASSWORD}@db:5432/${POSTGRES_DB:-stockwise}
+      # Platform administration (P0.5e) uses its own role, which has no access to tenant data.
+      DATABASE_PLATFORM_URL: postgres://app_platform:${DB_PLATFORM_PASSWORD}@db:5432/${POSTGRES_DB:-stockwise}
       DB_READY_TIMEOUT_MS: ${DB_READY_TIMEOUT_MS:-2000}
       # Authentication (P0.4). Origins allowed to send state-changing requests (CSRF check).
       APP_ORIGINS: http://localhost:${WEB_HOST_PORT:-8080}

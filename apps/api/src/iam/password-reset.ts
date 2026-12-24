@@ -106,7 +106,7 @@ export async function consumeReset(
   now: Date,
 ): Promise<boolean> {
   const person = await lockedIdentity(tx).where('id', '=', reset.identityId).executeTakeFirst();
-  if (!person) return false;
+  if (person?.email !== reset.email) return false; // gone, or the address has just changed
   const used = await tx
     .updateTable('iam.password_reset_tokens')
     .set({ used_at: now, token_digest: null })

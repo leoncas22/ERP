@@ -18,6 +18,8 @@ const GLOBAL_IAM_TABLES = [
   'iam.recovery_codes',
   'iam.password_reset_tokens',
   'iam.rate_limits',
+  'iam.platform_role_assignments',
+  'iam.email_changes',
 ];
 const ALLOWED = [/^iam\//, /^db\/schema\.ts$/, /^dev\/seed\.ts$/];
 

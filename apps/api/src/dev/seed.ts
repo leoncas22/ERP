@@ -1,8 +1,10 @@
 import type { Transaction } from 'kysely';
 import { createDb } from '../db.js';
+import { ROLES, urlForRole } from '../db/bootstrap.js';
 import type { Database } from '../db/schema.js';
 import { establishTenantContext, withTenantTransaction } from '../db/tenant-context.js';
 import { checkPasswordPolicy, hashPassword } from '../iam/password.js';
+import { grantOperator } from '../iam/platform-operators.js';
 import { assignRole, type ScopeRef } from '../iam/role-assignments.js';
 import { SERVICE_IDENTITIES, serviceActor } from '../kernel/identity.js';
 import {
@@ -21,8 +23,10 @@ import { provisionTenant } from '../tenancy/tenant-registry.js';
  *   npm run dev:seed -w @stockwise/api
  *
  * Needs DATABASE_URL (app_runtime), DATABASE_PLATFORM_URL (app_platform) and SEED_PASSWORD
- * (the password every demo identity gets; it must satisfy the password policy). Nothing
- * secret is printed. Idempotent: existing tenants, units, identities, memberships and roles are kept.
+ * (the password every demo identity gets; it must satisfy the password policy). The platform
+ * operators (P0.5e) also need the migration connection: DATABASE_MIGRATION_URL, or
+ * DATABASE_ADMIN_URL with DB_OWNER_PASSWORD. Nothing secret is printed. Idempotent: existing
+ * tenants, units, identities, memberships and roles are kept.
  */
 
 const TENANTS = [
@@ -62,6 +66,13 @@ const PEOPLE: readonly {
     ],
   },
 ];
+
+/** Platform operators: three, so that a request, its approval and a bystander can be tried (R-5). */
+const OPERATORS = [
+  { email: 'operator1@platform.stockwise.test', name: 'Ari Operator' },
+  { email: 'operator2@platform.stockwise.test', name: 'Bayu Operator' },
+  { email: 'operator3@platform.stockwise.test', name: 'Citra Operator' },
+] as const;
 
 /** Organization per tenant: company → branches (HO is created with the company) → warehouses. */
 const ORGS: Record<
@@ -141,11 +152,21 @@ async function main(): Promise<void> {
   if (!runtimeUrl || !platformUrl || !password) {
     throw new Error('DATABASE_URL, DATABASE_PLATFORM_URL and SEED_PASSWORD are required');
   }
+  const { DATABASE_ADMIN_URL: adminUrl, DB_OWNER_PASSWORD: ownerPassword } = process.env;
+  const ownerUrl =
+    process.env.DATABASE_MIGRATION_URL ??
+    (adminUrl && ownerPassword ? urlForRole(adminUrl, ROLES.owner, ownerPassword) : undefined);
+  if (!ownerUrl) {
+    throw new Error(
+      'DATABASE_MIGRATION_URL (or DATABASE_ADMIN_URL + DB_OWNER_PASSWORD) is required',
+    );
+  }
   const issue = checkPasswordPolicy(password);
   if (issue) throw new Error(`SEED_PASSWORD violates the password policy: ${issue}`);
 
   const platform = createDb(platformUrl, { applicationName: 'stockwise-seed' });
   const runtime = createDb(runtimeUrl, { applicationName: 'stockwise-seed' });
+  const owner = createDb(ownerUrl, { applicationName: 'stockwise-seed' });
   try {
     const tenantIds = new Map<string, string>();
     for (const t of TENANTS) {
@@ -160,11 +181,21 @@ async function main(): Promise<void> {
         .updateTable('tenancy.tenants')
         .set({ status: 'ACTIVE' })
         .where('id', '=', id)
+        .where('status', '=', 'PROVISIONED')
         .execute();
       tenantIds.set(t.code, id);
     }
 
     const hash = await hashPassword(password);
+    for (const o of OPERATORS) {
+      const { account } = await grantOperator(owner, seedActor, {
+        email: o.email,
+        displayName: o.name,
+        passwordHash: hash,
+        correlationId: SEED_CONTEXT.correlationId,
+      });
+      process.stdout.write(`seeded ${o.email}${account === 'existing' ? ' (existing)' : ''}\n`);
+    }
     for (const p of PEOPLE) {
       const found = await runtime
         .selectFrom('iam.identities')
@@ -221,6 +252,7 @@ async function main(): Promise<void> {
   } finally {
     await platform.destroy();
     await runtime.destroy();
+    await owner.destroy();
   }
 }
 

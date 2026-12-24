@@ -34,6 +34,13 @@ describe('runtime role violations', () => {
       }),
     ).toHaveLength(5);
   });
+  it('each connection accepts its own role only (P0.5e)', () => {
+    const platform = { ...safe, role: 'app_platform' };
+    expect(runtimeRoleViolations(platform, 'platform')).toEqual([]);
+    expect(runtimeRoleViolations(platform)).toHaveLength(1);
+    expect(runtimeRoleViolations(safe, 'platform')).toHaveLength(1);
+    expect(runtimeRoleViolations({ ...platform, bypassRls: true }, 'platform')).toHaveLength(1);
+  });
 });
 
 describe('urlForRole', () => {
