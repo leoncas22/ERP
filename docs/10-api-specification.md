@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | Document | API specification: conventions, and the endpoint contracts of each implementation sub-step |
-| Version | 0.3 (conventions as built in P0.3–P0.4; P0.5a slice **approved** on 2026-12-22 with API-01…API-05, [strategy §8.6](delivery-phase-strategy.md); P0.5b slice **approved** on 2026-12-24 with API-06…API-12, [strategy §8.10](delivery-phase-strategy.md); P0.5c slice **approved** on 2026-12-24 with API-13…API-19, [strategy §8.12](delivery-phase-strategy.md)) |
+| Version | 0.4 (conventions as built in P0.3–P0.4; P0.5a slice **approved** on 2026-12-22 with API-01…API-05, [strategy §8.6](delivery-phase-strategy.md); P0.5b slice **approved** on 2026-12-24 with API-06…API-12, [strategy §8.10](delivery-phase-strategy.md); P0.5c slice **approved** on 2026-12-24 with API-13…API-19, [strategy §8.12](delivery-phase-strategy.md); P0.5d slice **awaiting PO approval** with API-20…API-26) |
 | Date | 2026-12-24 |
 | Staging | Written **in slices** (DC-14; PO decision Q-02 of 2026-12-22, [strategy §8.5](delivery-phase-strategy.md)). Each sub-step's slice is approved at the start of that sub-step and before its code. The full endpoint catalog for P0.5 is in [P0.5 plan §3.2](phase-reports/P0.5-plan.md) |
 | Baseline | [03 FRS](03-functional-requirements.md) §2 (exception catalog) · [05 role and permission matrix](05-role-permission-matrix.md) · [08](08-system-architecture.md) §6, §12.4 · [ADR-003](architecture-decisions/ADR-003-data-access-and-authorization.md) · [ADR-006](architecture-decisions/ADR-006-authentication-and-sessions.md) · [09](09-database-design.md) |
@@ -377,7 +377,56 @@ Effects: a role change applies on the user's next request (nothing is cached). D
 
 `test/users.integration.test.ts` (29, real PostgreSQL and worker through HTTP), `test/mail.test.ts` and `test/config.test.ts` (texts, SMTP, TLS rules), `test/jobs.integration.test.ts` (effect jobs), route set and `401` in `test/routes.test.ts`. The permission matrix runs all 10 actions for the 9 tenant roles and a member without a role.
 
-## 6. Decisions
+## 6. P0.5d slice
+
+Scope: [P0.5 plan §5 P0.5d](phase-reports/P0.5-plan.md) (d-1…d-6); schema [09 §5.14](09-database-design.md). Implementation: `apps/api/src/iam/routes.ts`, `service.ts`, `password-reset.ts`, `identity-mail.ts`.
+
+### 6.1 Endpoints
+
+Both are public. CSRF rules apply as everywhere (§1).
+
+| Method and path | Authorization | Success |
+|---|---|---|
+| `POST /api/v1/auth/password-reset/request`, body `{ email }` | None | `204`, always the same |
+| `POST /api/v1/auth/password-reset/complete`, body `{ token, newPassword }` | The token | `204`; session cookies cleared |
+
+The link is `<APP_BASE_URL>/password-reset#<token>`. The token is in the URL fragment and is sent only in this POST body, as for invitations (API-13).
+
+### 6.2 Rules and their errors
+
+| Rule | Answer |
+|---|---|
+| Address unknown or account disabled | `204`; nothing is sent |
+| More than 3 requests per address in an hour | `204`; nothing is sent; recorded |
+| More than 20 requests per client address in an hour | `429 RATE_LIMITED` with `Retry-After` |
+| More than 10 completions per client address in 15 minutes, right or wrong | `429 RATE_LIMITED` with `Retry-After` |
+| Token unknown, malformed, used, replaced or expired (30 minutes), or account disabled | `410 INVITATION_INVALID`, the same answer for all: "This link is no longer valid." |
+| New password against the policy | `422 VALIDATION_FAILED` (`newPassword`); the link stays usable |
+
+Effects of a completed reset: every session of the person ends, on all devices and in all tenants. No session is opened: the person signs in again, with their second factor when they have one. If another account is signed in in that browser, it is signed out too.
+
+### 6.3 Security emails (FR-NOTIF-06)
+
+| Event | To the person | To the Owners |
+|---|---|---|
+| Password changed; password reset | Yes | If privileged or in several tenants |
+| Authenticator replaced | Yes | If privileged or in several tenants |
+| Authenticator set up for the first time; new recovery codes | Yes | No |
+| Recovery code used | Yes | If privileged or in several tenants |
+| Recovery codes locked after too many wrong ones (FR-MFA-09) | Yes | Always |
+| Owner or Administrator role added or removed (FR-IAM-03) | Yes | Yes |
+
+"Privileged" means TO or TA in any tenant; "several tenants" means two or more ACTIVE memberships. "The Owners" are the ACTIVE Owners of each of the person's tenants. Each email names only that tenant. The person is not told twice when they are an Owner themselves. Emails go to the account's address in the recipient's language. They contain no link and no secret; only the reset email has a link.
+
+### 6.4 Audit actions
+
+Security events: `iam.password_reset.requested` (masked address; `rate_limited` when refused), `iam.password_reset.not_sent` (no usable account), `iam.identity.password_reset` (with the number of sessions ended; `invalid_link` on failure), `iam.notification.email_sent` (with `kind`). Emails to Owners are recorded in the tenant's audit trail.
+
+### 6.5 Tests
+
+`test/password-reset.integration.test.ts` (real PostgreSQL and worker through HTTP), texts in `test/mail.test.ts`, route set in `test/routes.test.ts`.
+
+## 7. Decisions
 
 All approved by the PO on 2026-12-22 (API-05 with the EN names for the EN locale).
 
@@ -401,7 +450,7 @@ P0.5b decisions, approved by the PO on 2026-12-24 ([P0.5b report](phase-reports/
 | API-11 | Denied commands (`404`) are recorded as `authz.target_not_found` like denied reads (API-02) |
 | API-12 | Changing `buMandatory` needs `tenant.settings.manage` in addition to `tenant.org.manage` (05 lists the BU-mandatory flag under settings) |
 
-P0.5c decisions, for PO approval ([P0.5c report](phase-reports/P0.5c-report.md)):
+P0.5c decisions, approved by the PO on 2026-12-24 ([P0.5c report](phase-reports/P0.5c-report.md)):
 
 | ID | Item |
 |---|---|
@@ -413,10 +462,23 @@ P0.5c decisions, for PO approval ([P0.5c report](phase-reports/P0.5c-report.md))
 | API-18 | Disabling needs a reason (≤ 200 characters), kept in the audit trail |
 | API-19 | A disabled user is enabled again with their previous roles; inviting them answers `already_member` |
 
-## 7. Change log
+P0.5d decisions, for PO approval ([P0.5d report](phase-reports/P0.5d-report.md)):
+
+| ID | Item |
+|---|---|
+| API-20 | The limit per address answers `204` like everything else and is only recorded. A visible limit would tell a stranger that somebody asked for that address. The limit per client address answers `429` |
+| API-21 | Completing a reset opens no session. It clears the cookies and signs out another account in the same browser |
+| API-22 | `INVITATION_INVALID` is reused, as FR-IAM-09 says, with a text that fits both links |
+| API-23 | A completed reset clears the failed sign-in counters of that account, so its owner can sign in at once. The limits on the second factor stay |
+| API-24 | Owners are told as in §6.3. First set-up and new recovery codes are not on the list of FR-NOTIF-06 for Owners, so only the person is told |
+| API-25 | No email for a new session: FR-NOTIF-06 does not list it |
+| API-26 | No preview of a reset link, and no check that the new password differs from the old one: that answer would let whoever holds the link test guesses of the old password |
+
+## 8. Change log
 
 | Version | Date | Summary |
 |---|---|---|
+| 0.4 | 2026-12-24 | P0.5d slice, written with the code: password reset and security emails (§6); decisions API-20…API-26. Decisions and change log are now §7 and §8 |
 | 0.3 | 2026-12-24 | P0.5c slice, written with the code: users, roles, invitations, tenant security, accept flow (§5); decisions API-13…API-19 |
 | 0.2 | 2026-12-22 | P0.5b slice, written with the code (strategy §8.7): organization management endpoints, lists, bodies, rules and errors, authorization order, audit actions (§4); decisions API-06…API-12. `IDEMPOTENCY_KEY_REUSED` added |
 | 0.1.1 | 2026-12-22 | P0.5a implemented: ordering of `assignments`, permission codes and units made explicit; denied-read target types and the malformed-id case stated |
