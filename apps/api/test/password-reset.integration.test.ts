@@ -356,7 +356,7 @@ describe.skipIf(!it_db)('password reset and security emails (real PostgreSQL and
       for (const r of answers) {
         expect(r.statusCode, r.body).toBe(410);
         expect(r.json()).toMatchObject({
-          error: { code: 'INVITATION_INVALID', message: 'This link is no longer valid.' },
+          error: { code: 'LINK_INVALID', message: 'This link is no longer valid.' },
         });
       }
       // The link that had only expired for the shifted clock still works: nothing consumed it.
@@ -365,6 +365,76 @@ describe.skipIf(!it_db)('password reset and security emails (real PostgreSQL and
       expect(kept).toHaveLength(1);
       expect(kept[0]).toMatchObject({ token_digest: null });
       expect(kept[0]!.used_at).not.toBeNull();
+    });
+
+    it('every dead link, invitation or reset, gets exactly the same answer: LINK_INVALID', async () => {
+      const boss = await p.signIn(A.owner);
+      const invite = async () => {
+        const email = `new-${randomBytes(5).toString('hex')}@example.test`;
+        const res = await boss.post(
+          '/api/v1/invitations',
+          { email, roles: [{ role: 'AUD', scope: { level: 'T' } }] },
+          { 'idempotency-key': randomBytes(8).toString('hex') },
+        );
+        expect(res.statusCode, res.body).toBe(201);
+        await box.work();
+        const token = box.token(box.to(email).at(-1), 'invitation');
+        return { id: res.json<{ id: string }>().id, token };
+      };
+      const account = { displayName: 'New Person', password: NEW_PASSWORD, language: 'en' };
+      const post = (path: string, body: object, b = browser()) =>
+        b.post(`/api/v1/auth/invitations/${path}`, body);
+
+      const usedInvitation = await invite();
+      const accepted = await post('accept', { token: usedInvitation.token, account });
+      expect(accepted.statusCode, accepted.body).toBe(200);
+      const revoked = await invite();
+      const revoke = await boss.post(`/api/v1/invitations/${revoked.id}/revoke`, { version: 1 });
+      expect(revoke.statusCode, revoke.body).toBe(200);
+      const expired = await invite();
+      await sql`update iam.invitations set expires_at = now() - interval '1 second' where id = ${expired.id}`.execute(
+        admin,
+      );
+      const person = await p.member(A.id);
+      const replacedReset = await link(person.email);
+      const usedReset = await link(person.email);
+      expect((await complete(usedReset)).statusCode).toBe(204);
+      const bystander = await p.signIn(await p.member(A.id));
+
+      const answers: LightMyRequestResponse[] = [];
+      for (const token of [
+        usedInvitation.token,
+        revoked.token,
+        expired.token,
+        replacedReset,
+        usedReset,
+        newOpaqueToken(),
+        'malformed',
+      ]) {
+        answers.push(
+          await post('preview', { token }),
+          await post('accept', { token, account }),
+          // Neither a missing account nor somebody's session changes the answer.
+          await post('accept', { token }),
+          await post('accept', { token }, bystander),
+          await complete(token),
+        );
+      }
+      const comparable = (r: LightMyRequestResponse) => {
+        const { correlationId, ...error } = r.json<{ error: Record<string, unknown> }>().error;
+        expect(correlationId).toBe(r.headers['x-correlation-id']);
+        return {
+          status: r.statusCode,
+          error,
+          headers: Object.keys(r.headers).sort(),
+          length: r.headers['content-length'],
+        };
+      };
+      expect(comparable(answers[0]!)).toMatchObject({
+        status: 410,
+        error: { code: 'LINK_INVALID', message: 'This link is no longer valid.' },
+      });
+      for (const r of answers) expect(comparable(r)).toEqual(comparable(answers[0]!));
     });
 
     it('a refused password does not use up the link', async () => {

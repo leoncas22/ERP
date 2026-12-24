@@ -45,7 +45,7 @@ export function NewPassword(props: {
       </AuthFrame>
     );
   }
-  const invalid = error instanceof ApiError && error.code === 'INVITATION_INVALID';
+  const invalid = error instanceof ApiError && error.code === 'LINK_INVALID';
   return (
     <AuthFrame
       title={t('reset.newTitle')}

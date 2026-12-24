@@ -56,7 +56,7 @@ export const id: Catalog = {
     DEACTIVATION_BLOCKED: 'Data ini tidak dapat dinonaktifkan karena masih digunakan.',
     LAST_OWNER: 'Pemilik terakhir organisasi tidak dapat dihapus.',
     SELF_ROLE_ASSIGNMENT_PROHIBITED: 'Anda tidak dapat mengubah peran atau cakupan Anda sendiri.',
-    INVITATION_INVALID: 'Tautan ini sudah tidak berlaku.',
+    LINK_INVALID: 'Tautan ini sudah tidak berlaku.',
     MFA_REQUIRED: 'Autentikasi multifaktor diperlukan.',
     MFA_FACTOR_LOCKED: 'Faktor autentikasi terkunci. Silakan coba lagi nanti.',
     MFA_RESET_PATH_P_REQUIRED: 'Reset MFA ini memerlukan verifikasi platform.',

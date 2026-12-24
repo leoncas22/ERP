@@ -243,7 +243,7 @@ describe.skipIf(!it_db)('users and invitations (real PostgreSQL and worker)', ()
 
       const again = await accept(new Browser(app), token);
       expect(again.statusCode).toBe(410);
-      expect(errorCode(again)).toBe('INVITATION_INVALID');
+      expect(errorCode(again)).toBe('LINK_INVALID');
       const used = await p.asTenant(A.id, (tx) =>
         tx
           .selectFrom('iam.invitations')
@@ -330,7 +330,7 @@ describe.skipIf(!it_db)('users and invitations (real PostgreSQL and worker)', ()
           token,
           ...(path === 'accept' ? { account: account() } : {}),
         });
-        expect(errorCode(r), path).toBe('INVITATION_INVALID');
+        expect(errorCode(r), path).toBe('LINK_INVALID');
       }
       const expired = (await A.b.get('/api/v1/invitations?status=EXPIRED&limit=200')).json<{
         items: Invitation[];
@@ -343,17 +343,17 @@ describe.skipIf(!it_db)('users and invitations (real PostgreSQL and worker)', ()
       expect(fresh).toMatchObject({ status: 'INVITED', version: 2, lastSentAt: null });
       expect(new Date(fresh.expiresAt).getTime()).toBeGreaterThan(Date.now() + 6.9 * 86_400_000);
       // The old link is dead even before the new email goes out.
-      expect(errorCode(await accept(new Browser(app), token))).toBe('INVITATION_INVALID');
+      expect(errorCode(await accept(new Browser(app), token))).toBe('LINK_INVALID');
       await work();
       const second = tokenIn(mailTo(email).at(-1));
       expect(second).not.toBe(token);
-      expect(errorCode(await accept(new Browser(app), token))).toBe('INVITATION_INVALID');
+      expect(errorCode(await accept(new Browser(app), token))).toBe('LINK_INVALID');
 
       const stale = await A.b.post(`/api/v1/invitations/${inv.id}/revoke`, { version: 1 });
       expect(errorCode(stale)).toBe('STALE_VERSION');
       const revoked = await A.b.post(`/api/v1/invitations/${inv.id}/revoke`, { version: 2 });
       expect(revoked.json()).toMatchObject({ status: 'REVOKED' });
-      expect(errorCode(await accept(new Browser(app), second))).toBe('INVITATION_INVALID');
+      expect(errorCode(await accept(new Browser(app), second))).toBe('LINK_INVALID');
       for (const verb of ['resend', 'revoke']) {
         const r = await A.b.post(`/api/v1/invitations/${inv.id}/${verb}`, { version: 3 });
         expect(errorCode(r), verb).toBe('INVALID_STATUS_TRANSITION');
@@ -438,9 +438,9 @@ describe.skipIf(!it_db)('users and invitations (real PostgreSQL and worker)', ()
             identity: () => Promise.resolve(person.identityId),
           }),
         );
-      await expect(consume(newOpaqueToken())).rejects.toMatchObject({ code: 'INVITATION_INVALID' });
+      await expect(consume(newOpaqueToken())).rejects.toMatchObject({ code: 'LINK_INVALID' });
       await A.b.post(`/api/v1/invitations/${inv.id}/resend`, { version: 1 });
-      await expect(consume(token)).rejects.toMatchObject({ code: 'INVITATION_INVALID' });
+      await expect(consume(token)).rejects.toMatchObject({ code: 'LINK_INVALID' });
       expect((await members(A.b)).some((m) => m.email === person.email)).toBe(false);
     });
 

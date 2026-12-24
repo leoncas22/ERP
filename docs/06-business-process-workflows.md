@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | Document | 06 — Business Process & Workflow Documentation |
-| Version | **1.1 — APPROVED** (Approved by PO 2026-12-16; v1.1 records the PO decisions on A-22…A-24, OI-05-1, OI-05-2 and stock-count variance posting) |
+| Version | **1.2 — APPROVED** (Approved by PO 2026-12-16; v1.1 records the PO decisions on A-22…A-24, OI-05-1, OI-05-2 and stock-count variance posting; v1.2, 2026-12-24: error code `INVITATION_INVALID` renamed to `LINK_INVALID`, as in 03) |
 | Date | 2026-12-16 |
 | Baseline | [PRD v1.2](02-prd.md) · [03 FRS](03-functional-requirements.md) · [05 Permissions](05-role-permission-matrix.md) |
 
@@ -169,7 +169,7 @@ flowchart TD
 | Inventory impact | None |
 | Financial impact | None |
 | Audit | Platform audit: provision, invitation (no token), acceptance; tenant audit: Owner membership |
-| Errors | VALIDATION_FAILED (duplicate code); INVITATION_INVALID; email delivery retry |
+| Errors | VALIDATION_FAILED (duplicate code); LINK_INVALID; email delivery retry |
 
 ### W02 · Company, branch, BU, warehouse, bin, tax location setup (incl. opening data)
 | Aspect | Specification |
@@ -197,7 +197,7 @@ flowchart TD
 | Inventory impact | None |
 | Financial impact | None |
 | Audit | Invitation, acceptance, role assignment/removal, disable; Owner notification on TO/TA changes |
-| Errors | INVITATION_INVALID, LAST_OWNER, FORBIDDEN (TA assigning TO), SELF_ROLE_ASSIGNMENT_PROHIBITED (AZ-10) |
+| Errors | LINK_INVALID, LAST_OWNER, FORBIDDEN (TA assigning TO), SELF_ROLE_ASSIGNMENT_PROHIBITED (AZ-10) |
 
 ### W04 · Product registration
 | Aspect | Specification |

@@ -52,7 +52,7 @@ export const en = {
     DEACTIVATION_BLOCKED: 'This record cannot be deactivated while it is in use.',
     LAST_OWNER: 'The last owner of the organization cannot be removed.',
     SELF_ROLE_ASSIGNMENT_PROHIBITED: 'You cannot change your own roles or scope.',
-    INVITATION_INVALID: 'This link is no longer valid.',
+    LINK_INVALID: 'This link is no longer valid.',
     MFA_REQUIRED: 'Multi-factor authentication is required.',
     MFA_FACTOR_LOCKED: 'The authentication factor is locked. Please try again later.',
     MFA_RESET_PATH_P_REQUIRED: 'This MFA reset requires platform verification.',

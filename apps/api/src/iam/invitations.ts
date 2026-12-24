@@ -350,7 +350,7 @@ export async function consumeInvitation(
     .where('expires_at', '>', input.now)
     .forUpdate()
     .executeTakeFirst();
-  if (!inv) throw new AppError('INVITATION_INVALID');
+  if (!inv) throw new AppError('LINK_INVALID');
   const roles = await rolesOf(tx, inv.id);
   const identityId = await input.identity();
   const actor = { type: 'user', id: identityId } as const;

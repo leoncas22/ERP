@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | Document | 04 — User Stories & Acceptance Criteria |
-| Version | **1.1 — APPROVED** (Approved by PO 2026-12-16; v1.1 records the PO decisions on A-22…A-24, OI-05-1, OI-05-2 and stock-count variance posting) |
+| Version | **1.2 — APPROVED** (Approved by PO 2026-12-16; v1.1 records the PO decisions on A-22…A-24, OI-05-1, OI-05-2 and stock-count variance posting; v1.2, 2026-12-24: error code `INVITATION_INVALID` renamed to `LINK_INVALID`, as in 03) |
 | Date | 2026-12-16 |
 | Baseline | [PRD v1.2](02-prd.md) · [03 FRS](03-functional-requirements.md) · [05 Permissions](05-role-permission-matrix.md) |
 
@@ -36,7 +36,7 @@
 - **AC1 [P]** Given a unique tenant code "ACME" and an Owner email, When PSA provisions the tenant, Then the tenant is PROVISIONED, an invitation email is sent, and a platform audit record exists.
 - **AC2 [P]** Given the Owner accepts the invitation and enrolls MFA, When acceptance completes, Then the tenant becomes ACTIVE and the Owner has role TO at tenant scope.
 - **AC3 [N]** Given tenant code "ACME" already exists, When PSA provisions another "ACME", Then the request fails with `VALIDATION_FAILED` and nothing is created.
-- **AC4 [E]** Given the invitation expired unused, When PSA re-sends it, Then a new single-use invitation is issued and the old link returns `INVITATION_INVALID`.
+- **AC4 [E]** Given the invitation expired unused, When PSA re-sends it, Then a new single-use invitation is issued and the old link returns `LINK_INVALID`.
 - **AC5 [A]** Given a Tenant Administrator of another tenant, When they attempt to provision a tenant, Then the action is denied; and Given PSA after provisioning, When PSA opens any business record of ACME, Then `NOT_FOUND` is returned (BR-TEN-07).
 
 ### US-ORG-02 · Set up company, branches, warehouses and tax locations
@@ -587,7 +587,7 @@
 **As a** Tenant Administrator, **I want** to invite users with scoped roles, **so that** people get exactly the access they need.
 - **Objective:** IAM-01/02 · **Preconditions:** — · **Related FR:** FR-IAM-01, FR-IAM-02, FR-NOTIF-01
 - **AC1 [P]** Given an invitation for WH at warehouse WH-SBY, When accepted, Then membership ACTIVE and the user sees only WH-SBY data.
-- **AC2 [N]** Given an expired invitation, When accepted, Then `INVITATION_INVALID`.
+- **AC2 [N]** Given an expired invitation, When accepted, Then `LINK_INVALID`.
 - **AC3 [E]** Given the invitee already has an identity in another tenant, When accepting, Then the same identity is linked (one login, one MFA).
 - **AC4 [A]** Given TA attempts to invite someone as TO, When submitting, Then denied.
 

@@ -314,7 +314,7 @@ export class AuthService {
       outcome: 'failure',
       metadata: { reason },
     });
-    throw new AppError('INVITATION_INVALID');
+    throw new AppError('LINK_INVALID');
   }
 
   private invalidInvitation(meta: RequestMeta): Promise<never> {
@@ -384,7 +384,7 @@ export class AuthService {
         if (e.code === '23505' && e.constraint === 'identities_email_key')
           throw new AppError('CONCURRENT_UPDATE');
         if (e.code === '23505' && e.constraint === 'memberships_identity_key')
-          throw new AppError('INVITATION_INVALID');
+          throw new AppError('LINK_INVALID');
         throw error;
       });
 

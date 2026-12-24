@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | Document | 03 — Functional Requirements Specification |
-| Version | **1.1 — APPROVED** (Approved by PO 2026-12-16; v1.1 records the PO decisions on A-22…A-24, OI-05-1, OI-05-2 and stock-count variance posting) |
+| Version | **1.2 — APPROVED** (Approved by PO 2026-12-16; v1.1 records the PO decisions on A-22…A-24, OI-05-1, OI-05-2 and stock-count variance posting; **v1.2, PO change of 2026-12-24:** the code `INVITATION_INVALID` is now `LINK_INVALID`, for invitation and password-reset links) |
 | Date | 2026-12-16 |
 | Baseline | [PRD v1.2](02-prd.md) (approved) |
 | Related | [04 User Stories](04-user-stories-acceptance-criteria.md) · [05 Permissions](05-role-permission-matrix.md) · [06 Workflows](06-business-process-workflows.md) · [07 UI/UX](07-ui-ux-design-requirements.md) · [Traceability](traceability-matrix.md) |
@@ -88,7 +88,7 @@
 | `BASE_CURRENCY_LOCKED` / `ITEM_ATTRIBUTE_LOCKED` / `DEACTIVATION_BLOCKED` | Protected attributes / deactivation | master data, org |
 | `LAST_OWNER` | Removing/disabling the last Tenant Owner | IAM |
 | `SELF_ROLE_ASSIGNMENT_PROHIBITED` | Actor attempts to change their own role assignment or scope (AZ-10) | IAM |
-| `INVITATION_INVALID` | Invitation expired, revoked or used | IAM |
+| `LINK_INVALID` | Emailed link (invitation or password reset) unknown, expired, revoked, replaced or used. One answer for all of them, so that nothing about the link or the account can be learned from it | IAM |
 | `MFA_REQUIRED` / `MFA_FACTOR_LOCKED` | MFA not satisfied / locked | IAM, MFA |
 | `MFA_RESET_PATH_P_REQUIRED` / `MFA_SELF_RESET_FORBIDDEN` | MFA reset authority violations | MFA |
 | `RATE_LIMITED` | Throttled | auth, MFA, exports |
@@ -1323,7 +1323,7 @@
 - **Processing:** Link to existing identity if the email is verified and the user signs in; membership ACTIVE; privileged roles must enroll MFA before access (IAM-06).
 - **Outputs:** Membership ACTIVE.
 - **Validation:** Password per NFR-SEC-04.
-- **Exceptions:** `INVITATION_INVALID`.
+- **Exceptions:** `LINK_INVALID`.
 - **Authorization:** Possession of invitation + authentication
 - **Rules:** IAM-06
 - **Dependencies:** FR-MFA-01
@@ -1421,7 +1421,7 @@
 - **Processing:** Token valid ≤ 60 min [set in 11]; on success revoke other sessions; NOTIF-06.
 - **Outputs:** Password changed; audit fact only.
 - **Validation:** Password policy.
-- **Exceptions:** `RATE_LIMITED`, `INVITATION_INVALID` (expired token reuse → generic invalid link).
+- **Exceptions:** `RATE_LIMITED`, `LINK_INVALID` (any link that does not work, for whatever reason).
 - **Authorization:** Possession of link
 - **Rules:** AUD-06, NFR-SEC-04
 - **Dependencies:** FR-NOTIF-06

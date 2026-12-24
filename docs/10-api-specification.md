@@ -362,7 +362,7 @@ A role is `{ "role": "WH", "scope": { "level": "W", "warehouseId": "…" } }`. `
 | Address already a user (also a disabled one: enable them) or already invited | `422 VALIDATION_FAILED` (`email` `already_member` / `already_invited`) |
 | Roles of a disabled user; disabling twice; resending or revoking a closed invitation | `409 INVALID_STATUS_TRANSITION` |
 | Other `version` | `409 STALE_VERSION` |
-| Token unknown, used, revoked, replaced or expired | `410 INVITATION_INVALID`, the same answer for all |
+| Token unknown, malformed, used, revoked, replaced or expired | `410 LINK_INVALID`, the same answer for all: "This link is no longer valid." |
 | Accept for an existing account without a session / with another account's session | `401 UNAUTHENTICATED` / `403 FORBIDDEN` |
 | Suspended tenant, also on accept | `403 TENANT_SUSPENDED` |
 | 50 invitations per inviter and hour, 200 per tenant and day (resends count); 20 accept attempts per client address in 15 minutes (failed previews count) | `429 RATE_LIMITED` with `Retry-After` |
@@ -400,7 +400,7 @@ The link is `<APP_BASE_URL>/password-reset#<token>`. The token is in the URL fra
 | More than 3 requests per address in an hour | `204`; nothing is sent; recorded |
 | More than 20 requests per client address in an hour | `429 RATE_LIMITED` with `Retry-After` |
 | More than 10 completions per client address in 15 minutes, right or wrong | `429 RATE_LIMITED` with `Retry-After` |
-| Token unknown, malformed, used, replaced or expired (30 minutes), or account disabled | `410 INVITATION_INVALID`, the same answer for all: "This link is no longer valid." |
+| Token unknown, malformed, used, replaced or expired (30 minutes), or account disabled | `410 LINK_INVALID`, the same answer as for an invitation (§5.2) |
 | New password against the policy | `422 VALIDATION_FAILED` (`newPassword`); the link stays usable |
 
 Effects of a completed reset: every session of the person ends, on all devices and in all tenants. No session is opened: the person signs in again, with their second factor when they have one. If another account is signed in in that browser, it is signed out too.
@@ -468,7 +468,7 @@ P0.5d decisions, for PO approval ([P0.5d report](phase-reports/P0.5d-report.md))
 |---|---|
 | API-20 | The limit per address answers `204` like everything else and is only recorded. A visible limit would tell a stranger that somebody asked for that address. The limit per client address answers `429` |
 | API-21 | Completing a reset opens no session. It clears the cookies and signs out another account in the same browser |
-| API-22 | `INVITATION_INVALID` is reused, as FR-IAM-09 says, with a text that fits both links |
+| API-22 | One error for both emailed links. **PO change of 2026-12-24:** the neutral code `LINK_INVALID` replaces `INVITATION_INVALID` for invitations and password resets |
 | API-23 | A completed reset clears the failed sign-in counters of that account, so its owner can sign in at once. The limits on the second factor stay |
 | API-24 | Owners are told as in §6.3. First set-up and new recovery codes are not on the list of FR-NOTIF-06 for Owners, so only the person is told |
 | API-25 | No email for a new session: FR-NOTIF-06 does not list it |
