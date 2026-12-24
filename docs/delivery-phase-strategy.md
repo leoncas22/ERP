@@ -3,12 +3,12 @@
 | Field | Value |
 |---|---|
 | Document | Delivery Phase Strategy (planning and implementation governance) |
-| Version | 1.11. The baseline (v1.1) was APPROVED by the Product Owner on 2026-12-17, with the decisions in §8.1 and §8.2. v1.4 applies the PO-approved P0.2/P0.3 swap (2026-12-18) and the approved data-protection policy for the core audit writer (§2.4). The PRD version is unchanged: resequencing is not a scope change (DC-08). v1.5 records P0.3 COMPLETE and the PO decisions from the P0.3 review (§8.3). v1.6 records P0.4 as implemented and reported, with the P0.4 values proposed for approval (§2.4). v1.7 records P0.4 COMPLETE, the approval of the P0.4 values (§2.4, gate E-4 met for P0.4) and the other PO decisions from the P0.4 review (§8.4). v1.8 records the PO approval of the P0.5 plan and the answers to its questions Q-01…Q-15 (§8.5). v1.9 records the approval of the P0.5a 09/10 slices, the authorization of P0.5a and the working rule from P0.5b (§8.6–8.7). v1.10 records P0.5a COMPLETE with CI run #11 (§8.8). v1.11 records P0.5b as implemented and reported under the §8.7 rule, awaiting PO review (§8.9) |
-| Date | 2026-12-22 |
+| Version | 1.12. The baseline (v1.1) was APPROVED by the Product Owner on 2026-12-17, with the decisions in §8.1 and §8.2. v1.4 applies the PO-approved P0.2/P0.3 swap (2026-12-18) and the approved data-protection policy for the core audit writer (§2.4). The PRD version is unchanged: resequencing is not a scope change (DC-08). v1.5 records P0.3 COMPLETE and the PO decisions from the P0.3 review (§8.3). v1.6 records P0.4 as implemented and reported, with the P0.4 values proposed for approval (§2.4). v1.7 records P0.4 COMPLETE, the approval of the P0.4 values (§2.4, gate E-4 met for P0.4) and the other PO decisions from the P0.4 review (§8.4). v1.8 records the PO approval of the P0.5 plan and the answers to its questions Q-01…Q-15 (§8.5). v1.9 records the approval of the P0.5a 09/10 slices, the authorization of P0.5a and the working rule from P0.5b (§8.6–8.7). v1.10 records P0.5a COMPLETE with CI run #11 (§8.8). v1.11 records P0.5b as implemented and reported under the §8.7 rule, awaiting PO review (§8.9). v1.12 records P0.5b COMPLETE with CI run #12 (§8.10) |
+| Date | 2026-12-24 |
 | Source | Product Owner direction of 2026-12-16 ("strict Phase-by-Phase Development Strategy"). Refines [PRD §17 Release Phasing](02-prd.md#17-release-phasing-retained-detailed-in-deliverable-12) |
 | Baseline | [PRD v1.2](02-prd.md) · [08 System Architecture (proposed)](08-system-architecture.md) · [Traceability matrix](traceability-matrix.md) |
 | Detailed phase map | **Reserved for Deliverable 12** (Implementation Roadmap). This document fixes the phase structure, gates and protocol; 12 fixes the per-subphase requirement allocation, acceptance criteria and estimates |
-| Status of work | **P0.1 COMPLETE** and **P0.2 COMPLETE** (PO approvals of 2026-12-18; [P0.1 report](phase-reports/P0.1-report.md), [P0.2 report](phase-reports/P0.2-report.md)). **P0.3 COMPLETE** (PO approval of 2026-12-18; [P0.3 report](phase-reports/P0.3-report.md)). **P0.4 COMPLETE** (PO approval of 2026-12-22; [P0.4 report](phase-reports/P0.4-report.md)). **P0.5 plan APPROVED** (2026-12-22, §8.5; [P0.5 plan](phase-reports/P0.5-plan.md)). **P0.5a COMPLETE** (2026-12-22, §8.8; [P0.5a report](phase-reports/P0.5a-report.md)). **P0.5b REPORTED**, awaiting PO review ([P0.5b report](phase-reports/P0.5b-report.md), §8.9) |
+| Status of work | **P0.1 COMPLETE** and **P0.2 COMPLETE** (PO approvals of 2026-12-18; [P0.1 report](phase-reports/P0.1-report.md), [P0.2 report](phase-reports/P0.2-report.md)). **P0.3 COMPLETE** (PO approval of 2026-12-18; [P0.3 report](phase-reports/P0.3-report.md)). **P0.4 COMPLETE** (PO approval of 2026-12-22; [P0.4 report](phase-reports/P0.4-report.md)). **P0.5 plan APPROVED** (2026-12-22, §8.5; [P0.5 plan](phase-reports/P0.5-plan.md)). **P0.5a COMPLETE** (2026-12-22, §8.8; [P0.5a report](phase-reports/P0.5a-report.md)). **P0.5b COMPLETE** (2026-12-24, §8.10; [P0.5b report](phase-reports/P0.5b-report.md)). **P0.5c authorized** |
 
 ---
 
@@ -488,6 +488,13 @@ Effect on §7: FR-ORG-05 and FR-IAM-08 have left the P0.5 row; the approval matr
 - P0.5b (organization management) implemented with its 09 §5.12 and 10 §4 slices in one round (§8.7). Decisions DB-20…DB-27 and API-06…API-12 await PO approval with the [P0.5b report](phase-reports/P0.5b-report.md). Not pushed.
 - D-1: Docker Desktop still failed at the start of P0.5b (engine error), so `docker compose up` and the browser check through Caddy were not possible. Recorded as a limitation; the browser check ran against the local stack instead (API and Vite on a separate database), as in P0.5a.
 
+### 8.10 P0.5b approval (PO, 2026-12-24)
+
+- **P0.5b APPROVED**, on condition of green CI. The PO pushed `main` (`cae1955`). GitHub Actions **CI run #12 (id 51504211521): success** (`verify` on PostgreSQL 18, `db-compat-pg15` on PostgreSQL 15). **P0.5b is COMPLETE.**
+- **Decisions DB-20…DB-27 and API-06…API-12 approved** as chosen in the report. **NIB is 13 digits**, confirmed (BPS/OSS validation).
+- Notes N-1…N-4 accepted. N-2 is carried out in P0.5c: organization setup moves to the Administration group together with user administration.
+- **P0.5c authorized** under §8.7, with the invitation values and rate limits of [P0.5 plan §4](phase-reports/P0.5-plan.md). A new security value is a stop condition.
+
 ---
 
 ## 9. What Deliverable 12 will add
@@ -507,6 +514,7 @@ Effect on §7: FR-ORG-05 and FR-IAM-08 have left the P0.5 row; the approval matr
 
 | Version | Date | Summary |
 |---|---|---|
+| 1.12 | 2026-12-24 | P0.5b approved and COMPLETE: CI run #12 green on PostgreSQL 18 and 15; DB-20…DB-27, API-06…API-12, NIB 13 digits and notes N-1…N-4 approved (§8.10); P0.5c authorized |
 | 1.11 | 2026-12-22 | Status: P0.5b implemented and reported, awaiting PO review; D-1 limitation recorded again (§8.9) |
 | 1.10 | 2026-12-22 | P0.5a approved and COMPLETE: CI run #11 green on PostgreSQL 18 and 15; D-1 accepted for now, D-2 and the report notes approved (§8.8) |
 | 1.9 | 2026-12-22 | P0.5a slices approved with DB-14…DB-19 and API-01…API-05 (§8.6); P0.5a authorized; working rule from P0.5b (§8.7) |
