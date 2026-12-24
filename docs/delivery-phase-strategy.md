@@ -523,6 +523,7 @@ Effect on §7: FR-ORG-05 and FR-IAM-08 have left the P0.5 row; the approval matr
 - **P0.5d APPROVED.** GitHub Actions **CI run #14 (id 51525281249) on `bd0d1fc`: success** on PostgreSQL 18 and 15. **P0.5d is COMPLETE.**
 - **Decisions DB-37…DB-42 and API-20…API-26 approved.** Notes N-5 to N-7 noted.
 - **PO change to API-22:** dead links use one neutral code, `LINK_INVALID`, for invitations and password resets (03 v1.2, 10 §6.2). The answer stays the same for every kind of dead link.
+- **D-1 closed.** Docker works again. The invitation flow (30/30) and the reset flow (24/24) passed in the browser on Compose, through Caddy and Mailpit ([P0.5c report §11](phase-reports/P0.5c-report.md), [P0.5d report §11](phase-reports/P0.5d-report.md)).
 - **P0.5e authorized** under §8.7: platform administration and the platform audit trail with the values of [P0.5 plan §4](phase-reports/P0.5-plan.md). The export part of BT-08 stays in P4.3 (Q-09). The first platform operator is created by a command that is audited, never by a public endpoint. A new security value is a stop condition.
 
 ---
