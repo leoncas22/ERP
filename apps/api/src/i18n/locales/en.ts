@@ -52,7 +52,7 @@ export const en = {
     DEACTIVATION_BLOCKED: 'This record cannot be deactivated while it is in use.',
     LAST_OWNER: 'The last owner of the organization cannot be removed.',
     SELF_ROLE_ASSIGNMENT_PROHIBITED: 'You cannot change your own roles or scope.',
-    INVITATION_INVALID: 'This invitation is no longer valid.',
+    INVITATION_INVALID: 'This link is no longer valid.',
     MFA_REQUIRED: 'Multi-factor authentication is required.',
     MFA_FACTOR_LOCKED: 'The authentication factor is locked. Please try again later.',
     MFA_RESET_PATH_P_REQUIRED: 'This MFA reset requires platform verification.',
@@ -95,7 +95,7 @@ export const en = {
     already_member: 'This person is already a user of the organization.',
     already_invited: 'An open invitation for this address already exists. Resend or revoke it.',
   },
-  /** Emails (FR-NOTIF-01, FR-IAM-03). */
+  /** Emails (FR-NOTIF-01, FR-NOTIF-06, FR-IAM-03, FR-IAM-09). */
   mail: {
     footer: 'This message was sent automatically by STOCKWISE. Replies are not read.',
     invitation: {
@@ -111,6 +111,68 @@ export const en = {
       removed: '{{subject}} no longer has the role {{role}} in {{tenant}}.',
       advice:
         'You receive this because you are an Owner. If you did not expect this change, review it on the Users page.',
+    },
+    ownRole: {
+      title: 'Your role in {{tenant}} changed',
+      added: 'You now have the role {{role}} in {{tenant}}.',
+      removed: 'You no longer have the role {{role}} in {{tenant}}.',
+      advice: 'If you did not expect this change, contact an Owner of {{tenant}}.',
+    },
+    passwordReset: {
+      subject: 'Reset your STOCKWISE password',
+      intro:
+        'Someone asked to reset the password of your STOCKWISE account. Choose a new password with the link below.',
+      button: 'Choose a new password',
+      expiry:
+        'The link works once and expires on {{expires}}. If you asked more than once, only the link in the latest email works.',
+      secondFactor:
+        'If you use two-step verification, you still need its code the next time you sign in.',
+      ignore:
+        'If you did not ask for this, ignore this email: your password stays the same. Do not forward the link.',
+    },
+    security: {
+      advice:
+        'If this was not you, choose a new password now with "Forgot your password?" on the sign-in page, and tell an Owner of your organization.',
+      password_changed: {
+        title: 'Your password was changed',
+        text: 'The password of your STOCKWISE account was changed on {{at}}. All other devices were signed out.',
+      },
+      password_reset: {
+        title: 'Your password was reset',
+        text: 'A new password was set for your STOCKWISE account on {{at}}, with a link sent to this address. All devices were signed out.',
+      },
+      factor_enrolled: {
+        title: 'Two-step verification is on',
+        text: 'An authenticator app was linked to your STOCKWISE account on {{at}}. You need its code every time you sign in.',
+      },
+      factor_replaced: {
+        title: 'Your authenticator app was replaced',
+        text: 'A new authenticator app was linked to your STOCKWISE account on {{at}}. The previous app and the previous recovery codes no longer work.',
+      },
+      recovery_used: {
+        title: 'A recovery code was used',
+        text: 'A recovery code was used to sign in to your STOCKWISE account on {{at}}. That code no longer works, and an authenticator app must be set up again before any data is shown.',
+      },
+      recovery_renewed: {
+        title: 'New recovery codes were created',
+        text: 'New recovery codes were created for your STOCKWISE account on {{at}}. The previous codes no longer work.',
+      },
+      recovery_locked: {
+        title: 'Too many wrong recovery codes',
+        text: 'Somebody who knows your password entered too many wrong recovery codes for your STOCKWISE account. Since {{at}}, recovery codes are refused for up to one hour.',
+      },
+    },
+    memberSecurity: {
+      title: 'Security notice about a user of {{tenant}}',
+      password_changed: 'The password of {{subject}} ({{email}}) was changed on {{at}}.',
+      password_reset:
+        'The password of {{subject}} ({{email}}) was reset on {{at}} with a link sent to their email address.',
+      factor_replaced: '{{subject}} ({{email}}) set up a new authenticator app on {{at}}.',
+      recovery_used: '{{subject}} ({{email}}) signed in with a recovery code on {{at}}.',
+      recovery_locked:
+        'Too many wrong recovery codes were entered for {{subject}} ({{email}}). Since {{at}}, recovery codes of this account are refused for up to one hour.',
+      advice:
+        'You receive this because you are an Owner of {{tenant}}. If you did not expect this, contact the person. You can disable their access on the Users page.',
     },
   },
   /** Predefined role names (05 §2; 10 §3.5, API-05). */

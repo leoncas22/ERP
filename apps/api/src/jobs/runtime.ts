@@ -77,7 +77,7 @@ function wrap(def: JobDefinition, deps: JobRuntimeDeps): Task {
     const ms = () => Math.round(performance.now() - started);
 
     const envelope =
-      def.scope === 'system'
+      def.scope === 'system' || def.scope === 'system_effect'
         ? SystemEnvelope.safeParse(payload)
         : TenantEnvelope.safeParse(payload);
     const data = envelope.success ? def.data.safeParse(envelope.data.data) : undefined;
@@ -97,8 +97,25 @@ function wrap(def: JobDefinition, deps: JobRuntimeDeps): Task {
       ...('tenantId' in env ? { tenantId: env.tenantId } : {}),
     });
     log.info('job: started');
+    const effect = async <C>(
+      steps: {
+        prepare(ctx: C, data: unknown): Promise<unknown>;
+        perform(services: EffectServices, prepared: unknown): Promise<void>;
+        complete(ctx: C, data: unknown, prepared: unknown): Promise<void>;
+      },
+      inTransaction: <T>(fn: (ctx: C) => Promise<T>) => Promise<T>,
+    ) => {
+      if (!deps.effects) throw new Error('external effects are not configured');
+      const prepared = await inTransaction((c) => steps.prepare(c, data.data));
+      if (prepared === null) {
+        log.info('job: nothing to send');
+        return;
+      }
+      await steps.perform(deps.effects, prepared); // no transaction is open here (PC-08)
+      await inTransaction((c) => steps.complete(c, data.data, prepared));
+    };
     try {
-      if (def.scope !== 'system') {
+      if (def.scope === 'tenant' || def.scope === 'tenant_effect') {
         const tenantEnv = env as TenantEnvelope;
         const ctx = establishTenantContext(tenantEnv.tenantId, 'system-job');
         const inTenant = <T>(fn: (c: TenantJobContext) => Promise<T>) =>
@@ -113,28 +130,19 @@ function wrap(def: JobDefinition, deps: JobRuntimeDeps): Task {
               job,
             }),
           );
-        if (def.scope === 'tenant') {
-          await inTenant((c) => def.run(c, data.data));
-        } else {
-          if (!deps.effects) throw new Error('external effects are not configured');
-          const prepared: unknown = await inTenant((c) => def.prepare(c, data.data));
-          if (prepared === null) {
-            log.info('job: nothing to send');
-          } else {
-            await def.perform(deps.effects, prepared); // no transaction is open here (PC-08)
-            await inTenant((c) => def.complete(c, data.data, prepared));
-          }
-        }
+        if (def.scope === 'tenant') await inTenant((c) => def.run(c, data.data));
+        else await effect(def, inTenant);
       } else {
-        await def.run(
-          {
-            correlationId: env.correlationId,
-            actor: serviceActor(SERVICE_IDENTITIES.jobRuntime),
-            logger: log,
-            job,
-          },
-          data.data,
-        );
+        const ctx = {
+          correlationId: env.correlationId,
+          actor: serviceActor(SERVICE_IDENTITIES.jobRuntime),
+          logger: log,
+          job,
+        };
+        if (def.scope === 'system') await def.run(ctx, data.data);
+        else {
+          await effect(def, (fn) => deps.db.transaction().execute((tx) => fn({ ...ctx, tx })));
+        }
       }
       log.info({ durationMs: ms() }, 'job: completed');
     } catch (error) {

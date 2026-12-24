@@ -37,9 +37,18 @@ export const RATE_LIMITS = {
   inviteTenant: { points: 200, durationMs: 24 * 60 * 60_000 },
   /** Invitation accept attempts and failed lookups per IP (P0.5 plan §4). */
   inviteAccept: { points: 20, durationMs: 15 * 60_000 },
+  /** Password-reset requests per address, with or without an account (P0.5 plan §4). */
+  passwordResetAccount: { points: 3, durationMs: 60 * 60_000 },
+  /** Password-reset requests per IP (P0.5 plan §4). */
+  passwordResetIp: { points: 20, durationMs: 60 * 60_000 },
+  /** Attempts to set a new password with a link, per IP (P0.5 plan §4). */
+  passwordResetComplete: { points: 10, durationMs: 15 * 60_000 },
 } as const;
 
 /** Invitations (P0.5 plan §4, approved 2026-12-22): single use, valid this long after sending. */
 export const INVITATION_LIFETIME_MS = 7 * 24 * 60 * 60_000;
+
+/** Password-reset links (P0.5 plan §4): single use, valid this long after the request. */
+export const PASSWORD_RESET_LIFETIME_MS = 30 * 60_000;
 
 export type RateLimitName = keyof typeof RATE_LIMITS;

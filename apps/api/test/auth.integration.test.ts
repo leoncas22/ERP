@@ -923,6 +923,8 @@ describe.skipIf(!it_db)('authentication, sessions and MFA (real PostgreSQL)', ()
         'rehashed',
         'limiter',
         'attempted_email',
+        'permission', // refused commands (05 footnote 3)
+        'kind', // which security email was sent
       ];
       for (const { k } of keys.rows) expect(allowed).toContain(k);
     });

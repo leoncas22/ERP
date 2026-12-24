@@ -4,15 +4,21 @@ import { invitationAuditPolicy, notificationAuditPolicy } from '../audit/catalog
 import { recordAudit } from '../audit/writer.js';
 import type { Database } from '../db/schema.js';
 import type { Language } from '../i18n/index.js';
-import { defineTenantEffectJob, type TenantJobContext } from '../jobs/define.js';
+import { defineTenantEffectJob, defineTenantJob, type TenantJobContext } from '../jobs/define.js';
 import { enqueueTenantJob } from '../jobs/enqueue.js';
 import type { MailMessage } from '../notifications/mail.js';
-import { invitationMessage, privilegedRoleMessage } from '../notifications/messages.js';
+import {
+  invitationMessage,
+  memberSecurityMessage,
+  OWNER_NOTICES,
+  type OwnerNotice,
+  privilegedRoleMessage,
+} from '../notifications/messages.js';
 import { hashToken, newOpaqueToken } from './crypto.js';
 import type { ScopedRole } from './role-assignments.js';
 
 /**
- * `notification.send` (FR-NOTIF-01, FR-IAM-03; PD-05). The payload carries identifiers only;
+ * `notification.send` (FR-NOTIF-01, FR-NOTIF-06, FR-IAM-03; PD-05). The payload carries identifiers only;
  * addresses, names and texts are loaded here.
  *
  * The invitation token is created here, just before the email is sent, and only its digest is
@@ -21,6 +27,12 @@ import type { ScopedRole } from './role-assignments.js';
  */
 
 type Tx = Transaction<Database>;
+
+const MemberSecurity = {
+  subjectMembershipId: z.uuid(),
+  notice: z.enum(OWNER_NOTICES),
+  occurredAt: z.iso.datetime(),
+};
 
 const Data = z.discriminatedUnion('kind', [
   z
@@ -38,6 +50,13 @@ const Data = z.discriminatedUnion('kind', [
       subjectMembershipId: z.uuid(),
       role: z.enum(['TO', 'TA']),
       change: z.enum(['added', 'removed']),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('member_security'),
+      recipientMembershipId: z.uuid(),
+      ...MemberSecurity,
     })
     .strict(),
 ]);
@@ -133,6 +152,34 @@ async function preparePrivilegedRole(
         subjectName: subject.display_name,
         role: data.role,
         change: data.change,
+        self: data.recipientMembershipId === data.subjectMembershipId,
+      }),
+  };
+}
+
+async function prepareMemberSecurity(
+  { tx }: TenantJobContext,
+  data: {
+    recipientMembershipId: string;
+    subjectMembershipId: string;
+    notice: OwnerNotice;
+    occurredAt: string;
+  },
+): Promise<Prepared | null> {
+  const to = await person(tx, data.recipientMembershipId);
+  const subject = await person(tx, data.subjectMembershipId);
+  if (!to || !subject || to.status !== 'ACTIVE') return null;
+  const tenant = await tenantOf(tx);
+  return {
+    message: () =>
+      memberSecurityMessage({
+        to: to.email,
+        language: to.preferred_language,
+        tenantName: tenant.name,
+        subjectName: subject.display_name,
+        subjectEmail: subject.email,
+        notice: data.notice,
+        occurredAt: new Date(data.occurredAt),
       }),
   };
 }
@@ -142,8 +189,11 @@ export const notificationSend = defineTenantEffectJob({
   data: Data,
   // Backoff e^1 … e^9 seconds: retries for about three and a half hours.
   maxAttempts: 10,
-  prepare: (ctx, data) =>
-    data.kind === 'invitation' ? prepareInvitation(ctx, data) : preparePrivilegedRole(ctx, data),
+  prepare: (ctx, data) => {
+    if (data.kind === 'invitation') return prepareInvitation(ctx, data);
+    if (data.kind === 'member_security') return prepareMemberSecurity(ctx, data);
+    return preparePrivilegedRole(ctx, data);
+  },
   perform: (services, prepared: Prepared) => services.mail.send(prepared.message(services.baseUrl)),
   async complete(ctx, data) {
     const audit = { correlationId: ctx.correlationId };
@@ -164,13 +214,51 @@ export const notificationSend = defineTenantEffectJob({
     await recordAudit(ctx.tx, notificationAuditPolicy, ctx.actor, audit, {
       action: 'iam.notification.email_sent',
       targetId: data.subjectMembershipId,
-      metadata: { kind: data.kind, recipient_membership_id: data.recipientMembershipId },
+      metadata: {
+        kind: data.kind === 'member_security' ? data.notice : data.kind,
+        recipient_membership_id: data.recipientMembershipId,
+      },
     });
   },
 });
 
-/** FR-IAM-03: one email per ACTIVE Owner for every Owner or Administrator role that changed. */
-export async function notifyOwners(
+async function activeOwners(tx: Tx): Promise<string[]> {
+  const rows = await tx
+    .selectFrom('iam.role_assignments as r')
+    .innerJoin('iam.memberships as m', 'm.id', 'r.membership_id')
+    .select('m.id')
+    .where('r.role_code', '=', 'TO')
+    .where('m.status', '=', 'ACTIVE')
+    .execute();
+  return rows.map((r) => r.id);
+}
+
+/**
+ * FR-NOTIF-06: tells the other Owners of one tenant about a security change on a user's
+ * account. Queued by notifySecurity (identity-mail.ts), which has no tenant context; here the
+ * emails for all Owners are queued in one transaction.
+ */
+export const ownersSecurityNotice = defineTenantJob({
+  name: 'notification.owners',
+  data: z.object(MemberSecurity).strict(),
+  async run(ctx, data) {
+    for (const id of await activeOwners(ctx.tx)) {
+      if (id === data.subjectMembershipId) continue; // told directly
+      await enqueueTenantJob(
+        ctx.tx,
+        notificationSend,
+        { kind: 'member_security', recipientMembershipId: id, ...data },
+        { correlationId: ctx.correlationId },
+      );
+    }
+  },
+});
+
+/**
+ * FR-IAM-03: one email for every Owner or Administrator role that changed, to each ACTIVE
+ * Owner and to the person whose role it is.
+ */
+export async function notifyRoleChange(
   tx: Tx,
   opts: { correlationId: string; actorId: string },
   subjectMembershipId: string,
@@ -180,19 +268,12 @@ export async function notifyOwners(
     role.role_code === 'TO' || role.role_code === 'TA' ? [{ role: role.role_code, change }] : [],
   );
   if (privileged.length === 0) return;
-  const owners = await tx
-    .selectFrom('iam.role_assignments as r')
-    .innerJoin('iam.memberships as m', 'm.id', 'r.membership_id')
-    .select('m.id')
-    .where('r.role_code', '=', 'TO')
-    .where('m.status', '=', 'ACTIVE')
-    .execute();
-  for (const o of owners) {
+  for (const id of new Set([...(await activeOwners(tx)), subjectMembershipId])) {
     for (const c of privileged) {
       await enqueueTenantJob(
         tx,
         notificationSend,
-        { kind: 'privileged_role', recipientMembershipId: o.id, subjectMembershipId, ...c },
+        { kind: 'privileged_role', recipientMembershipId: id, subjectMembershipId, ...c },
         { correlationId: opts.correlationId, initiatingActorId: opts.actorId },
       );
     }

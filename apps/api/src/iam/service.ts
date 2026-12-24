@@ -8,7 +8,9 @@ import type { AuditRequestContext } from '../audit/writer.js';
 import { withIdentityTransaction } from '../db/identity-context.js';
 import type { Database, SessionAuthState, TenantStatus } from '../db/schema.js';
 import { establishTenantContext, withTenantTransaction } from '../db/tenant-context.js';
+import { enqueueSystemJob } from '../jobs/enqueue.js';
 import { AppError } from '../kernel/errors.js';
+import type { SecurityNotice } from '../notifications/messages.js';
 import {
   decryptSecret,
   encryptSecret,
@@ -28,10 +30,12 @@ import {
   verifyPassword,
 } from './password.js';
 import { assertTenantWritable } from '../tenancy/management.js';
+import { identityEmail, notifySecurity } from './identity-mail.js';
 import { consumeInvitation, findInvitation, type FoundInvitation } from './invitations.js';
-import { MFA_REQUIRED_ROLES } from './permissions.js';
+import { consumeReset, findReset, insertResetRequest } from './password-reset.js';
 import type { RateLimitName } from './policy.js';
 import type { AttemptLimiter } from './rate-limit.js';
+import { holdsPrivilegedRole } from './role-assignments.js';
 import {
   type ActiveSession,
   createSession,
@@ -167,6 +171,25 @@ export class AuthService {
     throw rateLimited(d.retryAfterMs, code);
   }
 
+  /** Counts an attempt whatever its result; over the limit it is audited and refused. */
+  private async take(
+    name: RateLimitName,
+    parts: string[],
+    meta: RequestMeta,
+    action: string,
+    who?: { subjectId: string; tenantId: string },
+  ): Promise<void> {
+    const d = await this.limiter.take(name, ...parts);
+    if (!d.blocked) return;
+    await this.audit(this.db, who ? user(who.subjectId) : anonymous, meta, {
+      action,
+      outcome: 'failure',
+      ...who,
+      metadata: { reason: 'rate_limited', limiter: name },
+    });
+    throw rateLimited(d.retryAfterMs);
+  }
+
   // ---- sign-in ------------------------------------------------------------------------
 
   async signIn(emailInput: string, password: string, meta: RequestMeta): Promise<SignInResult> {
@@ -181,7 +204,7 @@ export class AuthService {
 
     const identity = await this.db
       .selectFrom('iam.identities')
-      .select(['id', 'password_hash', 'status'])
+      .select(['id', 'password_hash', 'password_changed_at', 'status'])
       .where('email', '=', email)
       .executeTakeFirst();
 
@@ -208,6 +231,18 @@ export class AuthService {
     const now = this.now();
 
     return withIdentityTransaction(this.db, identity.id, async (tx) => {
+      // Locked and read again: a password reset or change that commits while this sign-in was
+      // checking the old password must not leave a session behind.
+      const current = await tx
+        .selectFrom('iam.identities')
+        .select('password_changed_at')
+        .where('id', '=', identity.id)
+        .where('status', '=', 'ACTIVE')
+        .forNoKeyUpdate()
+        .executeTakeFirst();
+      if (current?.password_changed_at.getTime() !== identity.password_changed_at.getTime()) {
+        throw new AppError('AUTH_INVALID_CREDENTIALS');
+      }
       let rehashed = false;
       if (passwordNeedsRehash(identity.password_hash)) {
         await tx
@@ -266,30 +301,24 @@ export class AuthService {
 
   /** Per inviter and per tenant (P0.5 plan §4). Call after the permission check. */
   async countInvitation(session: ActiveSession, tenantId: string, meta: RequestMeta) {
-    for (const [name, parts] of [
-      ['inviteSender', [tenantId, session.identityId]],
-      ['inviteTenant', [tenantId]],
-    ] as const) {
-      const d = await this.limiter.take(name, ...parts);
-      if (!d.blocked) continue;
-      await this.audit(this.db, user(session.identityId), meta, {
-        action: 'iam.invitation.send',
-        outcome: 'failure',
-        subjectId: session.identityId,
-        tenantId,
-        metadata: { reason: 'rate_limited', limiter: name },
-      });
-      throw rateLimited(d.retryAfterMs);
-    }
+    const who = { subjectId: session.identityId, tenantId };
+    const action = 'iam.invitation.send';
+    await this.take('inviteSender', [tenantId, session.identityId], meta, action, who);
+    await this.take('inviteTenant', [tenantId], meta, action, who);
   }
 
-  private async invalidInvitation(meta: RequestMeta): Promise<never> {
+  /** One answer for unknown, used, replaced and expired links (US-IAM-06 AC2). */
+  private async invalidLink(action: string, reason: string, meta: RequestMeta): Promise<never> {
     await this.audit(this.db, anonymous, meta, {
-      action: 'iam.invitation.accept',
+      action,
       outcome: 'failure',
-      metadata: { reason: 'invalid_invitation' },
+      metadata: { reason },
     });
     throw new AppError('INVITATION_INVALID');
+  }
+
+  private invalidInvitation(meta: RequestMeta): Promise<never> {
+    return this.invalidLink('iam.invitation.accept', 'invalid_invitation', meta);
   }
 
   private identityByEmail(email: string) {
@@ -335,15 +364,7 @@ export class AuthService {
     account: NewAccount | undefined,
     meta: RequestMeta,
   ): Promise<SignInResult & { newIdentity: boolean }> {
-    const limited = await this.limiter.take('inviteAccept', meta.ip ?? 'unknown');
-    if (limited.blocked) {
-      await this.audit(this.db, anonymous, meta, {
-        action: 'iam.invitation.accept',
-        outcome: 'failure',
-        metadata: { reason: 'rate_limited', limiter: 'inviteAccept' },
-      });
-      throw rateLimited(limited.retryAfterMs);
-    }
+    await this.take('inviteAccept', [meta.ip ?? 'unknown'], meta, 'iam.invitation.accept');
     const now = this.now();
     const inv = await findInvitation(this.db, token, now);
     if (!inv) return this.invalidInvitation(meta);
@@ -432,6 +453,98 @@ export class AuthService {
       this.openSession(tx, id, meta, now, { reason: 'invitation_accepted' }),
     );
     return { ...opened, newIdentity: true };
+  }
+
+  // ---- password reset (FR-IAM-09) --------------------------------------------------------
+
+  /**
+   * Queues a reset link. The caller learns nothing: the answer is the same for an unknown or
+   * disabled account and past the per-address limit, and every case except the last runs the
+   * same statements, so neither the content nor the duration tells them apart (d-1).
+   */
+  async requestPasswordReset(emailInput: string, meta: RequestMeta): Promise<void> {
+    const email = normalizeEmail(emailInput);
+    const action = 'iam.password_reset.requested';
+    await this.take('passwordResetIp', [meta.ip ?? 'unknown'], meta, action);
+    const limited = await this.limiter.take('passwordResetAccount', email);
+    const identity = await this.db
+      .selectFrom('iam.identities')
+      .select('id')
+      .where('email', '=', email)
+      .where('status', '=', 'ACTIVE')
+      .executeTakeFirst();
+    const reason = limited.blocked
+      ? { reason: 'rate_limited', limiter: 'passwordResetAccount' }
+      : identity
+        ? {}
+        : { reason: 'unknown_account' };
+    await this.db.transaction().execute(async (tx) => {
+      if (!limited.blocked) {
+        const requestId = await insertResetRequest(tx, identity?.id ?? null, this.now());
+        await enqueueSystemJob(
+          tx,
+          identityEmail,
+          { kind: 'password_reset', requestId },
+          { correlationId: meta.correlationId },
+        );
+      }
+      await this.audit(tx, anonymous, meta, {
+        action,
+        outcome: identity && !limited.blocked ? 'success' : 'failure',
+        subjectId: identity?.id ?? null,
+        metadata: { ...reason, ...(identity ? {} : { attempted_email: email }) }, // masked
+      });
+    });
+  }
+
+  /**
+   * Sets a new password with an emailed link (d-2, d-3). Every session of the person ends and
+   * none is opened: they sign in again, with their second factor when they have one.
+   */
+  async completePasswordReset(
+    token: string,
+    newPassword: string,
+    meta: RequestMeta,
+  ): Promise<{ identityId: string }> {
+    const action = 'iam.identity.password_reset';
+    const ip = meta.ip ?? 'unknown';
+    await this.take('passwordResetComplete', [ip], meta, action);
+    const reset = await findReset(this.db, token, this.now());
+    if (!reset) return this.invalidLink(action, 'invalid_link', meta);
+    const issue = checkPasswordPolicy(newPassword, reset.email);
+    if (issue) {
+      throw new AppError('VALIDATION_FAILED', {
+        fields: [{ field: 'newPassword', code: `password_${issue}` }],
+      });
+    }
+    const hash = await hashPassword(newPassword); // outside the transaction: slow
+    const { identityId } = reset;
+    const done = await withIdentityTransaction(this.db, identityId, async (tx) => {
+      const now = this.now();
+      if (!(await consumeReset(tx, reset, token, now))) return false;
+      await tx
+        .updateTable('iam.identities')
+        .set({ password_hash: hash, password_changed_at: now, updated_at: now })
+        .where('id', '=', identityId)
+        .execute();
+      const revoked = await revokeIdentitySessions(tx, identityId, 'password_reset', now);
+      await this.audit(tx, user(identityId), meta, {
+        action,
+        outcome: 'success',
+        subjectId: identityId,
+        metadata: { sessions_revoked: revoked },
+      });
+      await notifySecurity(tx, identityId, 'password_reset', {
+        correlationId: meta.correlationId,
+        at: now,
+      });
+      return true;
+    });
+    if (!done) return this.invalidLink(action, 'invalid_link', meta);
+    // Failed guesses at the old password no longer matter; the second factor's limits stay.
+    await this.limiter.reset('loginAccountIp', reset.email, ip);
+    await this.limiter.reset('loginAccount', reset.email);
+    return { identityId };
   }
 
   /** The session behind an access token, or null (expired, revoked, unknown, disabled). */
@@ -528,7 +641,7 @@ export class AuthService {
     const now = this.now();
     const normalized = normalizeRecoveryCode(code);
     const result = normalized
-      ? await this.db.transaction().execute(async (tx) => {
+      ? await withIdentityTransaction(this.db, session.identityId, async (tx) => {
           const codes = await tx
             .selectFrom('iam.recovery_codes')
             .select(['id', 'salt', 'code_hash'])
@@ -559,6 +672,7 @@ export class AuthService {
             subjectId: session.identityId,
             metadata: { method: 'recovery_code', codes_remaining: codes.length - 1 },
           });
+          await this.notify(tx, session, 'recovery_used', meta, now);
           return { state: 'MFA_REENROLLMENT_REQUIRED' as const, tokens };
         })
       : null;
@@ -583,11 +697,14 @@ export class AuthService {
     if (name === 'recovery') {
       const d = await this.limiter.check('recovery', session.identityId);
       if (d.blocked) {
-        await this.audit(this.db, user(session.identityId), meta, {
-          action: 'iam.mfa.factor_locked',
-          outcome: 'failure',
-          subjectId: session.identityId,
-          metadata: { reason: 'too_many_recovery_attempts' },
+        await withIdentityTransaction(this.db, session.identityId, async (tx) => {
+          await this.audit(tx, user(session.identityId), meta, {
+            action: 'iam.mfa.factor_locked',
+            outcome: 'failure',
+            subjectId: session.identityId,
+            metadata: { reason: 'too_many_recovery_attempts' },
+          });
+          await this.notify(tx, session, 'recovery_locked', meta, this.now());
         });
         throw rateLimited(d.retryAfterMs, 'MFA_FACTOR_LOCKED');
       }
@@ -725,6 +842,8 @@ export class AuthService {
         tenantId,
         metadata: { codes_issued: RECOVERY_CODE_COUNT, sessions_revoked: revoked },
       });
+      const replaced = session.state === 'MFA_REENROLLMENT_REQUIRED';
+      await this.notify(tx, session, replaced ? 'factor_replaced' : 'factor_enrolled', meta, now);
       return { state: 'AUTHENTICATED' as const, tokens, recoveryCodes };
     });
     if (!result) return this.codeFailure('totp', session, meta, action);
@@ -742,7 +861,7 @@ export class AuthService {
     const action = 'iam.mfa.recovery_codes_regenerated';
     await this.guard('totp', [session.identityId], meta, session.identityId, action);
     const now = this.now();
-    const codes = await this.db.transaction().execute(async (tx) => {
+    const codes = await withIdentityTransaction(this.db, session.identityId, async (tx) => {
       const step = await this.consumeTotp(tx, session.identityId, 'ACTIVE', code, now);
       if (step === null) return null;
       const fresh = await this.replaceRecoveryCodes(tx, session.identityId, now);
@@ -753,6 +872,7 @@ export class AuthService {
         tenantId: session.activeTenantId,
         metadata: { codes_issued: RECOVERY_CODE_COUNT },
       });
+      await this.notify(tx, session, 'recovery_renewed', meta, now);
       return fresh;
     });
     if (!codes) return this.codeFailure('totp', session, meta, action);
@@ -827,7 +947,7 @@ export class AuthService {
     }
     const hash = await hashPassword(input.newPassword);
     const now = this.now();
-    const tokens = await this.db.transaction().execute(async (tx) => {
+    const tokens = await withIdentityTransaction(this.db, session.identityId, async (tx) => {
       if (await this.hasActiveFactor(tx, session.identityId)) {
         const step = await this.consumeTotp(
           tx,
@@ -858,6 +978,7 @@ export class AuthService {
         tenantId: session.activeTenantId,
         metadata: { sessions_revoked: revoked },
       });
+      await this.notify(tx, session, 'password_changed', meta, now);
       return fresh;
     });
     if (!tokens) return this.codeFailure('totp', session, meta, action);
@@ -1005,6 +1126,19 @@ export class AuthService {
 
   // ---- helpers --------------------------------------------------------------------------
 
+  private notify(
+    tx: Transaction<Database>,
+    session: ActiveSession,
+    notice: SecurityNotice,
+    meta: RequestMeta,
+    at: Date,
+  ): Promise<void> {
+    return notifySecurity(tx, session.identityId, notice, {
+      correlationId: meta.correlationId,
+      at,
+    });
+  }
+
   private requireAuthenticated(session: ActiveSession): void {
     if (session.state === 'AUTHENTICATED') return;
     throw new AppError(
@@ -1029,16 +1163,7 @@ export class AuthService {
    * the assignments of those memberships.
    */
   private async mfaRequired(tx: Transaction<Database>): Promise<boolean> {
-    const m = await tx
-      .selectFrom('iam.role_assignments as r')
-      .innerJoin('iam.memberships as m', (j) =>
-        j.onRef('m.tenant_id', '=', 'r.tenant_id').onRef('m.id', '=', 'r.membership_id'),
-      )
-      .select('r.id')
-      .where('m.status', '=', 'ACTIVE')
-      .where('r.role_code', 'in', [...MFA_REQUIRED_ROLES])
-      .executeTakeFirst();
-    if (m) return true;
+    if (await holdsPrivilegedRole(tx)) return true;
     // FR-IAM-06: a tenant can require it from everyone. RLS shows the settings of the
     // identity's own ACTIVE tenants only. Read at sign-in, so it applies from the next one.
     const t = await tx

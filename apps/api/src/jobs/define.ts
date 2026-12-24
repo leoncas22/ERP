@@ -10,7 +10,7 @@ import type { MailTransport } from '../notifications/mail.js';
  *
  * A TENANT job runs inside a tenant transaction re-established by the worker from the job
  * envelope; its handler receives that transaction and the service actor to audit under.
- * A SYSTEM job touches no tenant data (operations, maintenance).
+ * A SYSTEM job touches no tenant data (operations, maintenance, email about a global account).
  *
  * Payloads are envelopes: identifiers and a small, schema-validated `data` object. The queue
  * tables are not tenant-isolated, so business data, personal data and secrets never go in a
@@ -100,7 +100,25 @@ export interface TenantEffectJobDefinition<
   complete(ctx: TenantJobContext, data: z.output<S>, prepared: P): Promise<void>;
 }
 
-export type JobDefinition = TenantJobDefinition | TenantEffectJobDefinition | SystemJobDefinition;
+export interface SystemEffectJobContext extends SystemJobContext {
+  /** A plain transaction: no tenant context, so tenant-owned tables stay closed. */
+  tx: Transaction<Database>;
+}
+
+/** The same three steps for a job without a tenant. */
+export interface SystemEffectJobDefinition<
+  S extends z.ZodType = z.ZodType,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- erased in the registry
+  P = any,
+> extends JobDefinitionBase<S> {
+  readonly scope: 'system_effect';
+  prepare(ctx: SystemEffectJobContext, data: z.output<S>): Promise<P | null>;
+  perform(services: EffectServices, prepared: P): Promise<void>;
+  complete(ctx: SystemEffectJobContext, data: z.output<S>, prepared: P): Promise<void>;
+}
+
+export type JobDefinition =
+  TenantJobDefinition | TenantEffectJobDefinition | SystemJobDefinition | SystemEffectJobDefinition;
 
 export class JobDefinitionError extends Error {
   constructor(message: string) {
@@ -139,6 +157,14 @@ export function defineTenantEffectJob<S extends z.ZodType, P>(
   const maxAttempts = def.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
   checkBase(def.name, maxAttempts);
   return Object.freeze({ ...def, scope: 'tenant_effect', maxAttempts });
+}
+
+export function defineSystemEffectJob<S extends z.ZodType, P>(
+  def: Omit<SystemEffectJobDefinition<S, P>, 'scope' | 'maxAttempts'> & { maxAttempts?: number },
+): SystemEffectJobDefinition<S, P> {
+  const maxAttempts = def.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
+  checkBase(def.name, maxAttempts);
+  return Object.freeze({ ...def, scope: 'system_effect', maxAttempts });
 }
 
 export function defineSystemJob<S extends z.ZodType>(def: {

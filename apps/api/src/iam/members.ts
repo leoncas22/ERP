@@ -12,7 +12,7 @@ import {
   TargetNotFound,
 } from '../tenancy/management.js';
 import { type Authorizer, loadAuthorizer } from './authorization.js';
-import { notifyOwners } from './notification-job.js';
+import { notifyRoleChange } from './notification-job.js';
 import { MFA_REQUIRED_ROLES, type PermissionCode, type TenantRole } from './permissions.js';
 import {
   addAssignment,
@@ -236,7 +236,7 @@ export async function setRoles(
   }
   await bump(tx, target);
   if (added.some(isPrivileged)) await requireEnrollmentNow(tx, target.identity_id);
-  await notifyOwners(
+  await notifyRoleChange(
     tx,
     { correlationId: caller.ctx.correlationId, actorId: caller.actor.id },
     id,

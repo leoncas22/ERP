@@ -16,6 +16,7 @@ const GLOBAL_IAM_TABLES = [
   'iam.rotated_refresh_tokens',
   'iam.totp_factors',
   'iam.recovery_codes',
+  'iam.password_reset_tokens',
   'iam.rate_limits',
 ];
 const ALLOWED = [/^iam\//, /^db\/schema\.ts$/, /^dev\/seed\.ts$/];

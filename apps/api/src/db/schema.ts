@@ -249,6 +249,17 @@ export interface RoleAssignmentsTable {
 }
 
 /** EXPIRED is derived: an INVITED row past `expires_at` (0008). */
+export interface PasswordResetTokensTable {
+  id: Generated<string>;
+  /** Null for a request that named an address without an account. */
+  identity_id: string | null;
+  /** SHA-256 of the token in the email; null before sending and after use. */
+  token_digest: Nullable<Buffer>;
+  created_at: Generated<Date>;
+  expires_at: Date;
+  used_at: Nullable<Date>;
+}
+
 export type InvitationStatus = 'INVITED' | 'ACCEPTED' | 'REVOKED';
 
 export interface InvitationsTable {
@@ -309,6 +320,7 @@ export interface Database {
   'tenancy.numbering_settings': NumberingSettingsTable;
   'tenancy.document_prefixes': DocumentPrefixesTable;
   'iam.role_assignments': RoleAssignmentsTable;
+  'iam.password_reset_tokens': PasswordResetTokensTable;
   'iam.invitations': InvitationsTable;
   'iam.invitation_roles': InvitationRolesTable;
   'tenancy.tenant_security_settings': TenantSecuritySettingsTable;

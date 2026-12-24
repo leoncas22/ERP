@@ -56,7 +56,7 @@ export const id: Catalog = {
     DEACTIVATION_BLOCKED: 'Data ini tidak dapat dinonaktifkan karena masih digunakan.',
     LAST_OWNER: 'Pemilik terakhir organisasi tidak dapat dihapus.',
     SELF_ROLE_ASSIGNMENT_PROHIBITED: 'Anda tidak dapat mengubah peran atau cakupan Anda sendiri.',
-    INVITATION_INVALID: 'Undangan ini sudah tidak berlaku.',
+    INVITATION_INVALID: 'Tautan ini sudah tidak berlaku.',
     MFA_REQUIRED: 'Autentikasi multifaktor diperlukan.',
     MFA_FACTOR_LOCKED: 'Faktor autentikasi terkunci. Silakan coba lagi nanti.',
     MFA_RESET_PATH_P_REQUIRED: 'Reset MFA ini memerlukan verifikasi platform.',
@@ -100,7 +100,7 @@ export const id: Catalog = {
     already_invited:
       'Sudah ada undangan terbuka untuk alamat ini. Kirim ulang atau batalkan undangan itu.',
   },
-  /** Emails (FR-NOTIF-01, FR-IAM-03). */
+  /** Emails (FR-NOTIF-01, FR-NOTIF-06, FR-IAM-03, FR-IAM-09). */
   mail: {
     footer: 'Pesan ini dikirim otomatis oleh STOCKWISE. Balasan tidak dibaca.',
     invitation: {
@@ -117,6 +117,68 @@ export const id: Catalog = {
       removed: '{{subject}} tidak lagi memiliki peran {{role}} di {{tenant}}.',
       advice:
         'Anda menerima email ini karena Anda adalah Pemilik. Jika perubahan ini tidak Anda duga, periksa di halaman Pengguna.',
+    },
+    ownRole: {
+      title: 'Peran Anda di {{tenant}} berubah',
+      added: 'Anda kini memiliki peran {{role}} di {{tenant}}.',
+      removed: 'Anda tidak lagi memiliki peran {{role}} di {{tenant}}.',
+      advice: 'Jika perubahan ini tidak Anda duga, hubungi Pemilik {{tenant}}.',
+    },
+    passwordReset: {
+      subject: 'Atur ulang kata sandi STOCKWISE Anda',
+      intro:
+        'Seseorang meminta pengaturan ulang kata sandi akun STOCKWISE Anda. Buat kata sandi baru melalui tautan di bawah ini.',
+      button: 'Buat kata sandi baru',
+      expiry:
+        'Tautan ini hanya berlaku sekali dan kedaluwarsa pada {{expires}}. Jika Anda meminta lebih dari sekali, hanya tautan di email terbaru yang berlaku.',
+      secondFactor:
+        'Jika Anda memakai verifikasi dua langkah, kodenya tetap diperlukan saat Anda masuk berikutnya.',
+      ignore:
+        'Jika Anda tidak meminta ini, abaikan email ini: kata sandi Anda tidak berubah. Jangan teruskan tautannya.',
+    },
+    security: {
+      advice:
+        'Jika ini bukan Anda, segera buat kata sandi baru melalui "Lupa kata sandi?" di halaman masuk, dan beri tahu Pemilik organisasi Anda.',
+      password_changed: {
+        title: 'Kata sandi Anda diubah',
+        text: 'Kata sandi akun STOCKWISE Anda diubah pada {{at}}. Semua perangkat lain telah dikeluarkan.',
+      },
+      password_reset: {
+        title: 'Kata sandi Anda diatur ulang',
+        text: 'Kata sandi baru dibuat untuk akun STOCKWISE Anda pada {{at}}, melalui tautan yang dikirim ke alamat ini. Semua perangkat telah dikeluarkan.',
+      },
+      factor_enrolled: {
+        title: 'Verifikasi dua langkah aktif',
+        text: 'Aplikasi autentikator dihubungkan ke akun STOCKWISE Anda pada {{at}}. Kodenya diperlukan setiap kali Anda masuk.',
+      },
+      factor_replaced: {
+        title: 'Aplikasi autentikator Anda diganti',
+        text: 'Aplikasi autentikator baru dihubungkan ke akun STOCKWISE Anda pada {{at}}. Aplikasi dan kode pemulihan sebelumnya tidak berlaku lagi.',
+      },
+      recovery_used: {
+        title: 'Kode pemulihan digunakan',
+        text: 'Kode pemulihan digunakan untuk masuk ke akun STOCKWISE Anda pada {{at}}. Kode itu tidak berlaku lagi, dan aplikasi autentikator harus diatur ulang sebelum data apa pun ditampilkan.',
+      },
+      recovery_renewed: {
+        title: 'Kode pemulihan baru dibuat',
+        text: 'Kode pemulihan baru dibuat untuk akun STOCKWISE Anda pada {{at}}. Kode sebelumnya tidak berlaku lagi.',
+      },
+      recovery_locked: {
+        title: 'Terlalu banyak kode pemulihan yang salah',
+        text: 'Seseorang yang mengetahui kata sandi Anda memasukkan terlalu banyak kode pemulihan yang salah untuk akun STOCKWISE Anda. Sejak {{at}}, kode pemulihan ditolak hingga satu jam.',
+      },
+    },
+    memberSecurity: {
+      title: 'Pemberitahuan keamanan tentang pengguna {{tenant}}',
+      password_changed: 'Kata sandi {{subject}} ({{email}}) diubah pada {{at}}.',
+      password_reset:
+        'Kata sandi {{subject}} ({{email}}) diatur ulang pada {{at}} melalui tautan yang dikirim ke alamat emailnya.',
+      factor_replaced: '{{subject}} ({{email}}) mengatur aplikasi autentikator baru pada {{at}}.',
+      recovery_used: '{{subject}} ({{email}}) masuk dengan kode pemulihan pada {{at}}.',
+      recovery_locked:
+        'Terlalu banyak kode pemulihan yang salah dimasukkan untuk {{subject}} ({{email}}). Sejak {{at}}, kode pemulihan akun ini ditolak hingga satu jam.',
+      advice:
+        'Anda menerima email ini karena Anda adalah Pemilik {{tenant}}. Jika ini tidak Anda duga, hubungi orang tersebut. Anda dapat menonaktifkan aksesnya di halaman Pengguna.',
     },
   },
   /** Predefined role names (05 §2; 10 §3.5, API-05). */

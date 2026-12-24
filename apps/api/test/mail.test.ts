@@ -3,7 +3,14 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { MailConfig } from '../src/config.js';
 import { createMemoryLimiter } from '../src/iam/rate-limit.js';
 import { sanitizeText } from '../src/kernel/logging.js';
-import { invitationMessage, privilegedRoleMessage } from '../src/notifications/messages.js';
+import {
+  invitationMessage,
+  memberSecurityMessage,
+  OWNER_NOTICES,
+  privilegedRoleMessage,
+  SECURITY_NOTICES,
+  securityMessage,
+} from '../src/notifications/messages.js';
 import { createSmtpTransport } from '../src/notifications/smtp.js';
 
 /** P0.5c email: texts, and SMTP delivery against a small in-process server (no Mailpit). */
@@ -56,13 +63,47 @@ describe('email texts (UX-L10N-01)', () => {
       subjectName: 'Rina',
       role: 'TA',
       change: 'removed',
+      self: false,
     });
     expect(m.subject).toBe('Peran administrator berubah di Toko A');
     expect(m.text).toContain('Rina tidak lagi memiliki peran');
   });
 
-  it('an invitation link that reaches a log line is redacted', () => {
-    expect(sanitizeText(`GET ${LINK} failed`)).not.toContain('AAAA');
+  it('every security notice has its own text in both languages, with time and advice', () => {
+    const occurredAt = new Date('2027-01-01T18:30:00Z');
+    for (const language of ['en', 'id'] as const) {
+      const person = SECURITY_NOTICES.map((notice) =>
+        securityMessage({ to: 'r@example.test', language, notice, occurredAt }),
+      );
+      const owners = OWNER_NOTICES.map((notice) =>
+        memberSecurityMessage({
+          to: 'o@example.test',
+          language,
+          tenantName: 'Toko <A>',
+          subjectName: 'Rina',
+          subjectEmail: 'rina@example.test',
+          notice,
+          occurredAt,
+        }),
+      );
+      expect(new Set(person.map((m) => m.subject)).size).toBe(SECURITY_NOTICES.length);
+      expect(new Set(owners.map((m) => m.text)).size).toBe(OWNER_NOTICES.length);
+      for (const m of [...person, ...owners]) {
+        expect(m.text + m.subject).not.toMatch(/\{\{|mail\.[a-z]/);
+        expect(m.text).toMatch(/2027.*01[.:]30 WIB/);
+        expect(m.html).not.toContain('href');
+      }
+      for (const m of owners) {
+        expect(m.text).toContain('Rina (rina@example.test)');
+        expect(m.html).toContain('Toko &lt;A&gt;');
+      }
+    }
+  });
+
+  it('an emailed link that reaches a log line is redacted', () => {
+    for (const link of [LINK, LINK.replace('/invitation#', '/password-reset#')]) {
+      expect(sanitizeText(`GET ${link} failed`)).not.toContain('AAAA');
+    }
   });
 });
 

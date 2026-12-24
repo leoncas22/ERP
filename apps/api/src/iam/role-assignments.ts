@@ -4,7 +4,12 @@ import { recordAudit, type AuditRequestContext } from '../audit/writer.js';
 import type { Database } from '../db/schema.js';
 import { AppError } from '../kernel/errors.js';
 import type { Actor } from '../kernel/identity.js';
-import { ASSIGNABLE_SCOPES, type ScopeLevel, type TenantRole } from './permissions.js';
+import {
+  ASSIGNABLE_SCOPES,
+  MFA_REQUIRED_ROLES,
+  type ScopeLevel,
+  type TenantRole,
+} from './permissions.js';
 
 /**
  * Role assignments (FR-IAM-03; 09 §5.11): resolving a requested scope, adding and removing.
@@ -174,4 +179,21 @@ export async function assignRole(
     createdBy: input.createdBy,
     ...(input.reason ? { reason: input.reason } : {}),
   });
+}
+
+/**
+ * Whether the person is Owner or Administrator in any tenant (an ACTIVE membership with TO or
+ * TA). Call inside withIdentityTransaction: RLS shows only their own memberships and roles.
+ */
+export async function holdsPrivilegedRole(tx: Transaction<Database>): Promise<boolean> {
+  const r = await tx
+    .selectFrom('iam.role_assignments as r')
+    .innerJoin('iam.memberships as m', (j) =>
+      j.onRef('m.tenant_id', '=', 'r.tenant_id').onRef('m.id', '=', 'r.membership_id'),
+    )
+    .select('r.id')
+    .where('m.status', '=', 'ACTIVE')
+    .where('r.role_code', 'in', [...MFA_REQUIRED_ROLES])
+    .executeTakeFirst();
+  return r !== undefined;
 }

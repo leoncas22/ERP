@@ -94,6 +94,8 @@ describe('HTTP surface', () => {
         '/api/v1/org/companies/:id/numbering',
         '/api/v1/auth/invitations/preview',
         '/api/v1/auth/invitations/accept',
+        '/api/v1/auth/password-reset/request',
+        '/api/v1/auth/password-reset/complete',
         '/api/v1/users',
         '/api/v1/users/:id/roles',
         '/api/v1/users/:id/disable',

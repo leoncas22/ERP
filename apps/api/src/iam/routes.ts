@@ -93,11 +93,11 @@ const ChangePassword = z
   })
   .strict();
 /** The token travels in the body only: never in a URL, where logs and history would keep it. */
-const invitationToken = z.string().min(1).max(200);
-const PreviewInvitation = z.object({ token: invitationToken }).strict();
+const emailedToken = z.string().min(1).max(200);
+const PreviewInvitation = z.object({ token: emailedToken }).strict();
 const AcceptInvitation = z
   .object({
-    token: invitationToken,
+    token: emailedToken,
     account: z
       .object({
         displayName: z.string().trim().min(1).max(120),
@@ -109,6 +109,16 @@ const AcceptInvitation = z
       })
       .strict()
       .optional(),
+  })
+  .strict();
+const RequestPasswordReset = z.object({ email: z.string().min(3).max(254) }).strict();
+const CompletePasswordReset = z
+  .object({
+    token: emailedToken,
+    newPassword: z
+      .string()
+      .min(1)
+      .max(PASSWORD_MAX_LENGTH * 4),
   })
   .strict();
 const Preferences = z.object({ language: z.enum(['en', 'id']) }).strict();
@@ -237,6 +247,25 @@ export function authRoutes(app: FastifyInstance, opts: AuthRouteOptions): void {
     if (previous && result.newIdentity) await auth.signOut(previous, requestMeta(req));
     setTokens(reply, result.tokens, now());
     return { state: result.state };
+  });
+
+  // Public. Always the same answer, whether the account exists or not (FR-IAM-09).
+  app.post('/auth/password-reset/request', async (req, reply) => {
+    const { email } = parseInput(RequestPasswordReset, req.body);
+    await auth.requestPasswordReset(email, requestMeta(req));
+    return reply.code(204).send();
+  });
+
+  // Public: possession of the emailed link. No session is opened: the person signs in again.
+  app.post('/auth/password-reset/complete', async (req, reply) => {
+    const { token, newPassword } = parseInput(CompletePasswordReset, req.body);
+    const { identityId } = await auth.completePasswordReset(token, newPassword, requestMeta(req));
+    // The person's own sessions are gone; another account signed in here is signed out.
+    if (req.authSession && req.authSession.identityId !== identityId) {
+      await auth.signOut(req.authSession, requestMeta(req));
+    }
+    clearTokens(reply);
+    return reply.code(204).send();
   });
 
   app.post('/auth/preferences', async (req, reply) => {

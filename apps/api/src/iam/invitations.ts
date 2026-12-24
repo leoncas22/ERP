@@ -15,7 +15,7 @@ import {
 import type { Authorizer } from './authorization.js';
 import { hashToken, OPAQUE_TOKEN } from './crypto.js';
 import type { RoleRequest } from './members.js';
-import { notificationSend, notifyOwners } from './notification-job.js';
+import { notificationSend, notifyRoleChange } from './notification-job.js';
 import { MFA_REQUIRED_ROLES } from './permissions.js';
 import { INVITATION_LIFETIME_MS } from './policy.js';
 import {
@@ -394,7 +394,7 @@ export async function consumeInvitation(
   if (roles.some((r) => MFA_REQUIRED_ROLES.includes(r.role_code))) {
     await requireEnrollmentNow(tx, identityId);
   }
-  await notifyOwners(
+  await notifyRoleChange(
     tx,
     { correlationId: input.ctx.correlationId, actorId: identityId },
     membership.id,

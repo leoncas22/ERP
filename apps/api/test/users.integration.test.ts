@@ -1,9 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import { Writable } from 'node:stream';
 import type { LightMyRequestResponse } from 'fastify';
-import { runOnce } from 'graphile-worker';
 import { Kysely, PostgresDialect, sql } from 'kysely';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { createPgPool } from '../src/db.js';
 import { JOB_SCHEMA } from '../src/db/job-schema.js';
@@ -17,14 +16,13 @@ import type { TenantRole } from '../src/iam/permissions.js';
 import { createMemoryLimiter } from '../src/iam/rate-limit.js';
 import type { ScopeRef } from '../src/iam/role-assignments.js';
 import { AuthService } from '../src/iam/service.js';
-import { buildTaskList, graphileLogger } from '../src/jobs/runtime.js';
 import { SERVICE_IDENTITIES, serviceActor } from '../src/kernel/identity.js';
-import { createLogger } from '../src/kernel/logging.js';
-import { MailDeliveryError, type MailMessage } from '../src/notifications/mail.js';
+import type { MailMessage } from '../src/notifications/mail.js';
 import { createCompany, createWarehouse } from '../src/tenancy/organization.js';
 import { provisionTenant } from '../src/tenancy/tenant-registry.js';
 import { Browser, errorCode, TEST_ORIGIN } from './support/browser.js';
 import { integrationDb, pgFailure, SQLSTATE } from './support/integration.js';
+import { mailbox } from './support/mailbox.js';
 import { people, type Person, TEST_PASSWORD } from './support/tenants.js';
 
 /**
@@ -78,42 +76,10 @@ describe.skipIf(!it_db)('users and invitations (real PostgreSQL and worker)', ()
   });
 
   // ---- Mail and worker ---------------------------------------------------------------------
-  const outbox: MailMessage[] = [];
-  let smtpDown = false;
-  let onSend: ((m: MailMessage) => Promise<void>) | undefined;
-  const mail = {
-    async send(m: MailMessage) {
-      if (smtpDown) throw new MailDeliveryError('ECONNECTION');
-      await onSend?.(m);
-      outbox.push(m);
-    },
-  };
-  async function work() {
-    const log = createLogger({ level: 'debug' }, stream);
-    await runOnce({
-      connectionString: it_db!.runtimeUrl,
-      schema: JOB_SCHEMA,
-      noHandleSignals: true,
-      logger: graphileLogger(log),
-      taskList: buildTaskList([notificationSend], {
-        db: runtime,
-        logger: log,
-        effects: { mail, baseUrl: 'https://erp.example.test' },
-      }),
-    });
-    await vi.waitFor(async () => {
-      const r = await sql<{ n: number }>`
-        select count(*)::int as n from ${sql.id(JOB_SCHEMA)}.jobs
-        where task_identifier = 'notification.send' and locked_at is not null`.execute(admin);
-      expect(r.rows[0]!.n).toBe(0);
-    });
-  }
-  const mailTo = (email: string) => outbox.filter((m) => m.to === email);
-  const tokenIn = (m: MailMessage | undefined) => {
-    const t = /https:\/\/erp\.example\.test\/invitation#([\w-]{43})/.exec(m?.text ?? '')?.[1];
-    if (!t) throw new Error('no invitation link in the email');
-    return t;
-  };
+  let box: ReturnType<typeof mailbox>;
+  const work = () => box.work();
+  const mailTo = (email: string) => box.to(email);
+  const tokenIn = (m: MailMessage | undefined) => box.token(m, 'invitation');
 
   interface Org {
     id: string;
@@ -188,6 +154,13 @@ describe.skipIf(!it_db)('users and invitations (real PostgreSQL and worker)', ()
     admin = connect(it_db!.adminUrl, 2);
     platform = connect(it_db!.platformUrl, 1);
     p = people(runtime, () => app);
+    box = mailbox({
+      runtimeUrl: it_db!.runtimeUrl,
+      runtime,
+      admin,
+      stream,
+      jobs: [notificationSend],
+    });
     app = buildApp({
       config: { logLevel: 'debug', version: 'test' },
       logger: { stream },
@@ -208,8 +181,8 @@ describe.skipIf(!it_db)('users and invitations (real PostgreSQL and worker)', ()
   });
 
   beforeEach(() => {
-    smtpDown = false;
-    onSend = undefined;
+    box.down = false;
+    box.onSend = undefined;
   });
 
   afterAll(async () => {
@@ -303,7 +276,7 @@ describe.skipIf(!it_db)('users and invitations (real PostgreSQL and worker)', ()
       });
       // The mail is sent with no transaction open: the digest is already committed (PC-08).
       let committed = false;
-      onSend = async (m) => {
+      box.onSend = async (m) => {
         const r = await admin
           .selectFrom('iam.invitations')
           .select('id')
@@ -535,7 +508,7 @@ describe.skipIf(!it_db)('users and invitations (real PostgreSQL and worker)', ()
     it('retries with backoff, records no address, and the delivered link works (c-10)', async () => {
       const email = address();
       const inv = (await invite(A.b, email, wh(A))).json<Invitation>();
-      smtpDown = true;
+      box.down = true;
       await work();
       const job = async () =>
         (
@@ -552,7 +525,7 @@ describe.skipIf(!it_db)('users and invitations (real PostgreSQL and worker)', ()
       expect(failed.last_error).not.toContain(email);
       expect(mailTo(email)).toHaveLength(0);
 
-      smtpDown = false;
+      box.down = false;
       await sql`update ${sql.id(JOB_SCHEMA)}._private_jobs set run_at = now()
                 where payload::text like ${`%${inv.id}%`}`.execute(admin);
       await work();
@@ -732,7 +705,14 @@ describe.skipIf(!it_db)('users and invitations (real PostgreSQL and worker)', ()
       const texts = told.map((m) => m.text).join();
       expect(texts).toContain('now has the role Tenant Administrator');
       expect(texts).toContain('no longer has the role Tenant Administrator');
-      expect(mailTo(user.email)).toHaveLength(0);
+      // The person is told about their own role, in the second person.
+      const own = mailTo(user.email);
+      expect(own.map((m) => m.subject)).toEqual([
+        `Your role in ${o.name} changed`,
+        `Your role in ${o.name} changed`,
+      ]);
+      expect(own[0]!.text).toContain('You now have the role Tenant Administrator');
+      expect(own[1]!.text).toContain('You no longer have the role Tenant Administrator');
     });
 
     it('an enrolled user keeps working when they become Administrator', async () => {

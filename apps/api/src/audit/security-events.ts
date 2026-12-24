@@ -58,6 +58,8 @@ export const securityEventPolicy: AuditPolicy = defineAuditPolicy({
     rehashed: { classification: 'INTERNAL' },
     // Rate limiter that refused an attempt.
     limiter: { classification: 'INTERNAL' },
+    // Which notice was emailed, e.g. "password_changed" (never the address or the link).
+    kind: { classification: 'INTERNAL' },
     // Masked email of an attempt on an unknown account (RESTRICTED: personal data).
     attempted_email: { classification: 'RESTRICTED', restricted: 'mask' },
   },

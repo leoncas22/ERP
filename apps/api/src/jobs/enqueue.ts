@@ -4,6 +4,7 @@ import { JOB_SCHEMA } from '../db/job-schema.js';
 import type { Database } from '../db/schema.js';
 import { CORRELATION_ID, isUuid } from '../kernel/identity.js';
 import type {
+  SystemEffectJobDefinition,
   SystemEnvelope,
   SystemJobDefinition,
   TenantEffectJobDefinition,
@@ -19,7 +20,7 @@ import type {
 
 export class JobEnqueueError extends Error {
   constructor(
-    readonly code: 'NOT_IN_TRANSACTION' | 'INVALID_DATA' | 'INVALID_INPUT',
+    readonly code: 'NOT_IN_TRANSACTION' | 'INVALID_DATA' | 'INVALID_INPUT' | 'NOT_A_MEMBER',
     readonly job: string,
     readonly issues: { path: string; code: string }[] = [],
   ) {
@@ -83,6 +84,44 @@ export async function enqueueTenantJob<S extends z.ZodType, DB extends Database>
   opts: EnqueueOptions,
 ): Promise<{ jobId: string }> {
   if (!tx.isTransaction) throw new JobEnqueueError('NOT_IN_TRANSACTION', job.name);
+  const db = tx as unknown as Transaction<Database>;
+  // Fails with 42501 when the transaction has no tenant context.
+  const ctx = await sql<{
+    tenant_id: string;
+  }>`select kernel.current_tenant_id() as tenant_id`.execute(db);
+  const tenantId = ctx.rows[0]?.tenant_id;
+  if (!tenantId) throw new Error(`enqueue ${job.name}: tenant context unavailable`);
+  return addTenantJob(db, job, tenantId, data, opts);
+}
+
+/**
+ * Adds a tenant job from an identity transaction, where no tenant is selected (a password
+ * change concerns every tenant of the person). The database confirms that the identity of
+ * the transaction is an ACTIVE member of that tenant; anything else is refused.
+ */
+export async function enqueueForOwnTenant<S extends z.ZodType>(
+  tx: Transaction<Database>,
+  job: TenantJobDefinition<S>,
+  tenantId: string,
+  data: z.input<S>,
+  opts: EnqueueOptions,
+): Promise<{ jobId: string }> {
+  if (!tx.isTransaction) throw new JobEnqueueError('NOT_IN_TRANSACTION', job.name);
+  if (!isUuid(tenantId)) throw new JobEnqueueError('INVALID_INPUT', job.name);
+  const own = await sql<{
+    ok: boolean;
+  }>`select iam.is_own_tenant(${tenantId}::uuid) as ok`.execute(tx);
+  if (!own.rows[0]?.ok) throw new JobEnqueueError('NOT_A_MEMBER', job.name);
+  return addTenantJob(tx, job, tenantId, data, opts);
+}
+
+async function addTenantJob<S extends z.ZodType>(
+  db: Transaction<Database>,
+  job: TenantJobDefinition<S> | TenantEffectJobDefinition<S>,
+  tenantId: string,
+  data: z.input<S>,
+  opts: EnqueueOptions,
+): Promise<{ jobId: string }> {
   if (!CORRELATION_ID.test(opts.correlationId))
     throw new JobEnqueueError('INVALID_INPUT', job.name);
   if (opts.initiatingActorId !== undefined && !isUuid(opts.initiatingActorId)) {
@@ -92,14 +131,6 @@ export async function enqueueTenantJob<S extends z.ZodType, DB extends Database>
     throw new JobEnqueueError('INVALID_INPUT', job.name);
   }
   const value = validData(job, data);
-  const db = tx as unknown as Transaction<Database>;
-  // Fails with 42501 when the transaction has no tenant context.
-  const ctx = await sql<{
-    tenant_id: string;
-  }>`select kernel.current_tenant_id() as tenant_id`.execute(db);
-  const tenantId = ctx.rows[0]?.tenant_id;
-  if (!tenantId) throw new Error(`enqueue ${job.name}: tenant context unavailable`);
-
   const envelope: TenantEnvelope = {
     v: 1,
     tenantId,
@@ -115,7 +146,7 @@ export async function enqueueTenantJob<S extends z.ZodType, DB extends Database>
 
 export async function enqueueSystemJob<S extends z.ZodType, DB extends Database>(
   db: Kysely<DB> | Transaction<DB>,
-  job: SystemJobDefinition<S>,
+  job: SystemJobDefinition<S> | SystemEffectJobDefinition<S>,
   data: z.input<S>,
   opts: { correlationId: string; runAt?: Date; jobKey?: string },
 ): Promise<{ jobId: string }> {
