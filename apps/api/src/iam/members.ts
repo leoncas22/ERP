@@ -26,7 +26,7 @@ import { requireEnrollmentNow, revokeTenantSessions } from './sessions.js';
 import { lockTenantSecurity } from './tenant-security.js';
 
 /**
- * Users of a tenant (P0.5c; 10 §5.1–5.2; FR-IAM-03/05; 05 footnote 3, AZ-10).
+ * Users of a tenant (P0.5c; 10 §5; FR-IAM-03/05; 05 footnote 3, AZ-10).
  *
  * Every command takes the tenant's security lock first and reads the caller's own roles again
  * under it, so decisions about Owners never use a stale view.

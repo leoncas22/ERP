@@ -6,7 +6,7 @@ import { AppError } from '../kernel/errors.js';
 import { type Caller, checkVersion } from '../tenancy/management.js';
 import type { Authorizer } from './authorization.js';
 
-/** Tenant-wide security settings (FR-IAM-06; 10 §5.4). */
+/** Tenant-wide security settings (FR-IAM-06; 10 §5). */
 
 type Tx = Transaction<Database>;
 

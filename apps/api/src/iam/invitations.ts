@@ -28,7 +28,7 @@ import {
 import { requireEnrollmentNow } from './sessions.js';
 
 /**
- * Invitations (P0.5c; 10 §5.3; FR-IAM-01/02; 09 §5.13). Creating or resending only queues the
+ * Invitations (P0.5c; 10 §5; FR-IAM-01/02; 09 §5.13). Creating or resending only queues the
  * email; the token is made by the job that sends it (notification-job.ts).
  */
 

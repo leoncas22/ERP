@@ -218,7 +218,7 @@ export function authRoutes(app: FastifyInstance, opts: AuthRouteOptions): void {
     return reply.code(204).send();
   });
 
-  // Public: possession of the emailed token is the authorization (10 §5.5).
+  // Public: possession of the emailed token is the authorization (10 §5).
   app.post('/auth/invitations/preview', async (req) => {
     const { token } = parseInput(PreviewInvitation, req.body);
     return auth.previewInvitation(token, requestMeta(req));

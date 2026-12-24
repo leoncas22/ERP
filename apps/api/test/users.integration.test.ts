@@ -11,6 +11,7 @@ import { withIdentityTransaction } from '../src/db/identity-context.js';
 import { withInvitationTransaction } from '../src/db/invitation-context.js';
 import type { Database } from '../src/db/schema.js';
 import { hashToken, newOpaqueToken, parseKeyring } from '../src/iam/crypto.js';
+import { consumeInvitation } from '../src/iam/invitations.js';
 import { notificationSend } from '../src/iam/notification-job.js';
 import type { TenantRole } from '../src/iam/permissions.js';
 import { createMemoryLimiter } from '../src/iam/rate-limit.js';
@@ -269,6 +270,14 @@ describe.skipIf(!it_db)('users and invitations (real PostgreSQL and worker)', ()
       const again = await accept(new Browser(app), token);
       expect(again.statusCode).toBe(410);
       expect(errorCode(again)).toBe('INVITATION_INVALID');
+      const used = await p.asTenant(A.id, (tx) =>
+        tx
+          .selectFrom('iam.invitations')
+          .select(['status', 'token_digest'])
+          .where('id', '=', inv.id)
+          .executeTakeFirst(),
+      );
+      expect(used).toEqual({ status: 'ACCEPTED', token_digest: null });
       expect((await auditOf(A.id, inv.id)).map((e) => e.action)).toEqual([
         'iam.invitation.created',
         'iam.invitation.email_sent',
@@ -440,6 +449,25 @@ describe.skipIf(!it_db)('users and invitations (real PostgreSQL and worker)', ()
       expect(both.filter((r) => r.statusCode === 200)).toHaveLength(1);
       expect([409, 410]).toContain(both.find((r) => r.statusCode !== 200)!.statusCode);
       expect((await members(A.b)).filter((m) => m.email === email)).toHaveLength(1);
+    });
+
+    it('checks the token again on the locked row: a link replaced meanwhile is not used', async () => {
+      const { inv, token } = await invited(A.b, address(), wh(A));
+      const person = await p.member(B.id);
+      const consume = (t: string) =>
+        p.asTenant(A.id, (tx) =>
+          consumeInvitation(tx, {
+            invitationId: inv.id,
+            token: t,
+            now: new Date(),
+            ctx: CTX,
+            identity: () => Promise.resolve(person.identityId),
+          }),
+        );
+      await expect(consume(newOpaqueToken())).rejects.toMatchObject({ code: 'INVITATION_INVALID' });
+      await A.b.post(`/api/v1/invitations/${inv.id}/resend`, { version: 1 });
+      await expect(consume(token)).rejects.toMatchObject({ code: 'INVITATION_INVALID' });
+      expect((await members(A.b)).some((m) => m.email === person.email)).toBe(false);
     });
 
     it('refuses members, open duplicates and bad input; an expired invitation is replaced', async () => {
@@ -769,6 +797,9 @@ describe.skipIf(!it_db)('users and invitations (real PostgreSQL and worker)', ()
       ).json<{ state: string }>().state;
     expect(await state(user)).toBe('MFA_ENROLLMENT_REQUIRED');
     expect(await state(await p.member(A.id))).toBe('AUTHENTICATED');
+    // A tenant that disabled the user no longer decides how they sign in elsewhere.
+    await o.b.post(`/api/v1/users/${user.membershipId}/disable`, { version: 1, reason: 'Left' });
+    expect(await state(user)).toBe('AUTHENTICATED');
     const { token } = await invited(o.b, address(), wh(o));
     expect((await accept(new Browser(app), token)).json()).toEqual({
       state: 'MFA_ENROLLMENT_REQUIRED',
