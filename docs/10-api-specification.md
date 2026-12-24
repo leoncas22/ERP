@@ -3,11 +3,11 @@
 | Field | Value |
 |---|---|
 | Document | API specification: conventions, and the endpoint contracts of each implementation sub-step |
-| Version | 0.4 (conventions as built in P0.3–P0.4; P0.5a slice **approved** on 2026-12-22 with API-01…API-05, [strategy §8.6](delivery-phase-strategy.md); P0.5b slice **approved** on 2026-12-24 with API-06…API-12, [strategy §8.10](delivery-phase-strategy.md); P0.5c slice **approved** on 2026-12-24 with API-13…API-19, [strategy §8.12](delivery-phase-strategy.md); P0.5d slice **approved** on 2026-12-24 with API-20…API-26, [strategy §8.14](delivery-phase-strategy.md)) |
+| Version | 0.5 (conventions as built in P0.3–P0.4; P0.5a slice **approved** on 2026-12-22 with API-01…API-05, [strategy §8.6](delivery-phase-strategy.md); P0.5b slice **approved** on 2026-12-24 with API-06…API-12, [strategy §8.10](delivery-phase-strategy.md); P0.5c slice **approved** on 2026-12-24 with API-13…API-19, [strategy §8.12](delivery-phase-strategy.md); P0.5d slice **approved** on 2026-12-24 with API-20…API-26, [strategy §8.14](delivery-phase-strategy.md); P0.5e slice awaits approval with API-27…API-34, [strategy §8.15](delivery-phase-strategy.md)) |
 | Date | 2026-12-24 |
 | Staging | Written **in slices** (DC-14; PO decision Q-02 of 2026-12-22, [strategy §8.5](delivery-phase-strategy.md)). Each sub-step's slice is approved at the start of that sub-step and before its code. The full endpoint catalog for P0.5 is in [P0.5 plan §3.2](phase-reports/P0.5-plan.md) |
 | Baseline | [03 FRS](03-functional-requirements.md) §2 (exception catalog) · [05 role and permission matrix](05-role-permission-matrix.md) · [08](08-system-architecture.md) §6, §12.4 · [ADR-003](architecture-decisions/ADR-003-data-access-and-authorization.md) · [ADR-006](architecture-decisions/ADR-006-authentication-and-sessions.md) · [09](09-database-design.md) |
-| Implementation | `apps/api/src/app.ts`, `apps/api/src/kernel/errors.ts`, `apps/api/src/iam/routes.ts`, `apps/api/src/routes/`, `apps/api/src/tenancy/` |
+| Implementation | `apps/api/src/app.ts`, `apps/api/src/kernel/errors.ts`, `apps/api/src/iam/routes.ts`, `apps/api/src/routes/`, `apps/api/src/tenancy/`, `apps/api/src/platform/` |
 
 ---
 
@@ -341,7 +341,7 @@ Permissions are at tenant scope (05: TO, TA). "Owner rule": roles or users with 
 | `POST /api/v1/invitations` + `Idempotency-Key`, body `{ email, roles, message? }` | `tenant.user.invite` and `tenant.user.role_assign`; owner rule | `201` invitation |
 | `POST /api/v1/invitations/{id}/resend`, `…/revoke`, body `{ version }` | as create, on the invitation's roles | `200` invitation |
 | `GET`, `PATCH /api/v1/tenant/security`, body `{ version, mfaRequiredForAll }` | `tenant.mfa.policy.manage` | `200` settings |
-| `POST /api/v1/auth/invitations/preview`, body `{ token }` | None: the token is the authorization | `200` `{ tenantName, email, expiresAt, accountExists }` |
+| `POST /api/v1/auth/invitations/preview`, body `{ token }` | None: the token is the authorization | `200` `{ tenantName, email, expiresAt, accountExists, displayName }` (`displayName` since P0.5e: a suggestion or null) |
 | `POST /api/v1/auth/invitations/accept`, body `{ token, account? }` | The token; for an existing account also a session of that account | `200` `{ state }`, session cookies |
 
 A role is `{ "role": "WH", "scope": { "level": "W", "warehouseId": "…" } }`. `level` is `T`, `C`, `B` or `W` with exactly the matching id (`companyId`, `branchId`, `warehouseId`). There is no business-unit scope (US-IAM-02 AC2). `PUT …/roles` replaces the whole list; an identical list changes nothing. `account` is `{ displayName, password, language }`.
@@ -426,7 +426,64 @@ Security events: `iam.password_reset.requested` (masked address; `rate_limited` 
 
 `test/password-reset.integration.test.ts` (real PostgreSQL and worker through HTTP), texts in `test/mail.test.ts`, route set in `test/routes.test.ts`.
 
-## 7. Decisions
+## 7. P0.5e slice
+
+Scope: [P0.5 plan §5 P0.5e](phase-reports/P0.5-plan.md) (e-1…e-6); schema [09 §5.15](09-database-design.md). Implementation: `apps/api/src/platform/routes.ts`, `tenants.ts`, `apps/api/src/iam/email-change.ts`.
+
+### 7.1 Endpoints
+
+For platform operators (PSA) with a finished sign-in and a second factor. No tenant role holds any of these permissions. CSRF rules apply as everywhere (§1).
+
+| Method and path | Permission | Success |
+|---|---|---|
+| `GET /api/v1/platform/tenants?status=&search=&limit=&cursor=` | `platform.tenant.view` | `200` list, ordered by code |
+| `POST /api/v1/platform/tenants`, body `{ code, name, defaultLanguage?, ownerEmail, ownerName }` | `platform.tenant.provision` | `201` tenant |
+| `POST /api/v1/platform/tenants/{id}/owner-invitation`, body `{ ownerEmail, ownerName }` | `platform.tenant.provision` | `200` tenant |
+| `POST /api/v1/platform/tenants/{id}/suspend`, `…/reactivate`, body `{ reason, confirmation }` | `platform.tenant.suspend` | `200` tenant |
+| `POST /api/v1/platform/identities/email-change`, body `{ currentEmail, newEmail, confirmation, reason, code }` | `platform.identity.email_change` (new in 05 v1.3) | `204` |
+| `GET /api/v1/platform/audit?from=&to=&action=&tenantId=&limit=&cursor=` | `platform.audit.view` | `200` list, newest first |
+
+- Tenant: `id`, `code`, `name`, `status`, `defaultLanguage`, `createdAt`, `ownerInvitation` (`email`, `name`, `status` `INVITED` or `EXPIRED`, `expiresAt`, `lastSentAt`; null unless PROVISIONED). Never the link. No user counts or usage numbers.
+- Platform event: `id`, `occurredAt`, `actor` (`type`, `id`, `name`), `action`, `target` (`type`, `id`), `tenant` (`id`, `code`, `name`, or null), `changes`, `metadata`, `correlationId`. IP address and user agent are stored but not returned.
+- `GET /api/v1/auth/session` gains `platformRole` (`"PSA"` or null).
+
+### 7.2 Rules and their errors
+
+| Rule | Answer |
+|---|---|
+| Not an operator | `403 FORBIDDEN`, before the body is read; recorded as `authz.permission_denied` |
+| Operator session without a second factor | `401 MFA_REQUIRED` |
+| Operator on any tenant route (AZ-09) | `404 NOT_FOUND` |
+| Code exists already | `422 VALIDATION_FAILED` (`code` `duplicate`). Nothing is created |
+| Owner address belongs to an operator | `422 VALIDATION_FAILED` (`ownerEmail` `operator_address`) |
+| Owner invited again after somebody accepted; suspending a tenant that is not ACTIVE; reactivating one that is not SUSPENDED | `409 INVALID_STATUS_TRANSITION` |
+| Reason under 5 characters (SD-11) | `422 VALIDATION_FAILED` (`reason`) |
+| `confirmation` is not the tenant code, or not the new address | `422 VALIDATION_FAILED` (`confirmation` `mismatch`) |
+| Address change: no such account / already used / same address | `422 VALIDATION_FAILED` (`currentEmail` `unknown_account` / `newEmail` `duplicate` / `newEmail` `unchanged`). A question about an unknown account is recorded |
+| Address change for an operator account | `403 FORBIDDEN` |
+| Wrong authenticator code; five wrong ones | `401 MFA_CODE_INVALID`; then `429 RATE_LIMITED` with `Retry-After`, as at sign-in |
+| Audit: more than 366 days / start after end | `422 VALIDATION_FAILED` (`from` `range_too_long` / `too_big`) |
+| 50 Owner invitations per operator and hour, 200 per tenant and day | `429 RATE_LIMITED` with `Retry-After` |
+
+Inviting the same address again replaces the link; another address also revokes the first invitation. Without `from` and `to` the audit list covers the last 366 days.
+
+### 7.3 Suspension
+
+Every write of the tenant answers `403 TENANT_SUSPENDED`, including accepting an invitation. Reads, signing in and out, and a person's own account settings keep working. Suspension waits for writes in progress. Background jobs of the tenant wait too, except notifications (05 SY-05). Every ACTIVE Owner is told by email, in their language, without the reason.
+
+### 7.4 Address change
+
+The person is signed out everywhere, and open reset links for the old address die. The old address, the new address and the ACTIVE Owners of all the person's tenants are told. For 30 days the old address also receives every later security notice of §6.3. The password and the second factor stay as they are.
+
+### 7.5 Audit actions
+
+Platform trail: `platform.operator.granted`, `platform.tenant.provisioned`, `.activated`, `.suspended`, `.reactivated`, `platform.owner_invitation.created`, `.resent`, `.revoked`, `platform.identity.email_changed`. Tenant trail: `tenancy.tenant.activated`, `.suspended`, `.reactivated`. Security events: `iam.mfa.step_up`, `platform.identity.email_change` (failed attempts).
+
+### 7.6 Tests
+
+`test/platform.integration.test.ts`, `test/platform-isolation.integration.test.ts` (real PostgreSQL and worker through HTTP), texts in `test/mail.test.ts`, route set in `test/routes.test.ts`.
+
+## 8. Decisions
 
 All approved by the PO on 2026-12-22 (API-05 with the EN names for the EN locale).
 
@@ -473,11 +530,20 @@ P0.5d decisions, approved on 2026-12-24 ([P0.5d report](phase-reports/P0.5d-repo
 | API-24 | Owners are told as in §6.3. First set-up and new recovery codes are not on the list of FR-NOTIF-06 for Owners, so only the person is told |
 | API-25 | No email for a new session: FR-NOTIF-06 does not list it |
 | API-26 | No preview of a reset link, and no check that the new password differs from the old one: that answer would let whoever holds the link test guesses of the old password |
+| API-27 | **P0.5e, proposed.** No `Idempotency-Key` on provisioning, unlike other creates (§1.2): the tenant code is unique, so a repeat answers `duplicate` and creates nothing |
+| API-28 | **P0.5e, proposed.** An operator gets `404` on tenant routes, not `409 TENANT_SELECTION_REQUIRED`: there is no tenant they could select |
+| API-29 | **P0.5e, proposed.** New permission `platform.identity.email_change`, because 05 had none for Q-12 |
+| API-30 | **P0.5e, proposed.** The account is found by its exact current address only. There is no search for people on the platform |
+| API-31 | **P0.5e, proposed.** The address change asks for a fresh authenticator code. Suspension asks for the typed tenant code only, as in the plan (e-5) |
+| API-32 | **P0.5e, proposed.** The platform list shows registry data only. The audit list leaves out IP address and user agent; they stay in the database for an investigation |
+| API-33 | **P0.5e, proposed.** Owner invitations by operators count against the approved invitation limits (50 per inviter and hour, 200 per tenant and day) |
+| API-34 | **P0.5e, proposed.** Reading the platform audit trail is not itself recorded. FR-AUD does not ask for it |
 
-## 8. Change log
+## 9. Change log
 
 | Version | Date | Summary |
 |---|---|---|
+| 0.5 | 2026-12-24 | P0.5e slice, written with the code: platform administration, platform audit trail, suspension, address change (§7); `displayName` in the invitation preview (§5.1); `platformRole` in the session; decisions API-27…API-34. Decisions and change log are now §8 and §9 |
 | 0.4 | 2026-12-24 | P0.5d slice, written with the code: password reset and security emails (§6); decisions API-20…API-26. Decisions and change log are now §7 and §8 |
 | 0.3 | 2026-12-24 | P0.5c slice, written with the code: users, roles, invitations, tenant security, accept flow (§5); decisions API-13…API-19 |
 | 0.2 | 2026-12-22 | P0.5b slice, written with the code (strategy §8.7): organization management endpoints, lists, bodies, rules and errors, authorization order, audit actions (§4); decisions API-06…API-12. `IDEMPOTENCY_KEY_REUSED` added |

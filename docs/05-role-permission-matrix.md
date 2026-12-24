@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | Document | 05 — Role & Permission Matrix |
-| Version | **1.2 — APPROVED** (Approved by PO 2026-12-16; v1.1 records the PO decisions on A-22…A-24, OI-05-1, OI-05-2 and stock-count variance posting; **v1.2, PO change of 2026-12-24:** only an Owner can remove `TA` from another person, footnote ³) |
+| Version | **1.3 — v1.2 APPROVED, v1.3 awaits approval** (Approved by PO 2026-12-16; v1.1 records the PO decisions on A-22…A-24, OI-05-1, OI-05-2 and stock-count variance posting; **v1.2, PO change of 2026-12-24:** only an Owner can remove `TA` from another person, footnote ³; **v1.3, proposed 2026-12-24 with P0.5e:** new permission `platform.identity.email_change` for PSA, needed by Q-12, §3 and §4.1) |
 | Date | 2026-12-16 |
 | Baseline | [PRD v1.2](02-prd.md) (approved) |
 | Related | [03 FRS](03-functional-requirements.md) · [04 User Stories](04-user-stories-acceptance-criteria.md) · [06 Workflows](06-business-process-workflows.md) · [Traceability](traceability-matrix.md) |
@@ -91,6 +91,7 @@ Legend for the matrix in §4: **●** granted · **A** granted, usable only wher
 | `platform.support_access.request` | **Support access**: request a support session (BR-TEN-07) | P |
 | `platform.mfa_reset.initiate` | **MFA reset** Path P, operator A: open request, record identity verification (MFA-05) | P |
 | `platform.mfa_reset.approve` | **MFA reset** Path P, operator B: approve a request opened by someone else (MFA-05) | P |
+| `platform.identity.email_change` | Change a person's sign-in address after verifying them (Q-12); not for operator accounts | P |
 | `platform.audit.view` | Platform audit log (provisioning, suspension, support sessions, Path P resets); no tenant business data | P |
 | `platform.integrity.view` | Integrity-check results as metadata (counts, pass/fail), no business values | P |
 
@@ -240,6 +241,7 @@ Columns: PSA · TO · TA · CM · PUR · WH · SAL · FIN · AUD · SYS (`AUDX` 
 | `platform.support_access.request` | ● | — | — | — | — | — | — | — | — | — |
 | `platform.mfa_reset.initiate` | ● | — | — | — | — | — | — | — | — | — |
 | `platform.mfa_reset.approve` | ● ¹ | — | — | — | — | — | — | — | — | — |
+| `platform.identity.email_change` | ● | — | — | — | — | — | — | — | — | — |
 | `platform.audit.view` | ● | — | — | — | — | — | — | — | — | — |
 | `platform.integrity.view` | ● | — | — | — | — | — | — | — | — | — |
 | Tenant business data (any) | ○ ² | | | | | | | | | |

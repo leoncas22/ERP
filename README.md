@@ -2,8 +2,8 @@
 
 Multi-tenant, multi-company enterprise business management for Indonesia: inventory, procure-to-pay and order-to-cash. This is a **portfolio reference implementation** that demonstrates enterprise patterns. It is **not certified tax-compliance software**.
 
-> **Status: P0.1–P0.4 and P0.5a–P0.5c complete and approved** (repository and app shell; database roles, migrations, tenant context and row-level security; API runtime, localization, jobs and audit writer; authentication, sessions and MFA; role-based access control and organization units; organization management; users, invitations, role administration and email). The rest of P0.5 follows the [P0.5 plan](docs/phase-reports/P0.5-plan.md).
-> P0.4 added sign-in with server-side sessions, TOTP two-step verification with recovery codes, tenant selection and CSRF protection ([P0.4 report](docs/phase-reports/P0.4-report.md)). P0.5a added the predefined roles with company, branch and warehouse scopes ([P0.5a report](docs/phase-reports/P0.5a-report.md)). P0.5b adds management of companies, branches, business units, warehouses and tax locations, company settings with NPWP, NITKU and NIB, and document numbering. P0.5c adds user administration: email invitations, role changes, disabling users and MFA for everyone. P0.5d (awaiting review) adds password reset by emailed link and security emails. There are no business transactions yet. Each phase starts only after explicit Product Owner approval. See [docs/delivery-phase-strategy.md](docs/delivery-phase-strategy.md).
+> **Status: P0.1–P0.4 and P0.5a–P0.5d complete and approved** (repository and app shell; database roles, migrations, tenant context and row-level security; API runtime, localization, jobs and audit writer; authentication, sessions and MFA; role-based access control and organization units; organization management; users, invitations, role administration and email; password reset and security emails). The rest of P0.5 follows the [P0.5 plan](docs/phase-reports/P0.5-plan.md).
+> P0.4 added sign-in with server-side sessions, TOTP two-step verification with recovery codes, tenant selection and CSRF protection ([P0.4 report](docs/phase-reports/P0.4-report.md)). P0.5a added the predefined roles with company, branch and warehouse scopes ([P0.5a report](docs/phase-reports/P0.5a-report.md)). P0.5b adds management of companies, branches, business units, warehouses and tax locations, company settings with NPWP, NITKU and NIB, and document numbering. P0.5c adds user administration: email invitations, role changes, disabling users and MFA for everyone. P0.5d adds password reset by emailed link and security emails. P0.5e (awaiting review) adds platform administration: creating and suspending tenants, changing a person's sign-in address, and the platform audit trail. There are no business transactions yet. Each phase starts only after explicit Product Owner approval. See [docs/delivery-phase-strategy.md](docs/delivery-phase-strategy.md).
 
 ## Stack
 
@@ -25,11 +25,12 @@ apps/api/        Fastify API (src/server.ts) and background worker (src/worker.t
   src/db/        Role bootstrap, migrator, job schema, tenant context (withTenantTransaction), runtime-role self-check
   src/audit/     Audit writer, security events, allow-list policies, pre-persistence redaction
   src/iam/       Authentication: passwords, sessions, TOTP MFA, recovery codes, rate limits, CSRF, auth routes
+  src/platform/  Platform administration: tenant provisioning, suspension, platform audit view
   src/dev/       Development-only demo seed (refuses to run in production)
   src/jobs/      Job definitions, transactional enqueue, worker task runtime
   src/kernel/    Classification catalog, logging, errors, validation, company clock, identities
   src/i18n/      Server messages in English and Bahasa Indonesia
-apps/web/        React SPA: sign-in and MFA screens, tenant picker, account security, monochrome shell, EN/ID
+apps/web/        React SPA: sign-in and MFA screens, tenant picker, administration, platform console, EN/ID
 infra/caddy/     Caddyfile for the Compose web container
 scripts/         check-monochrome.mjs (design-system guard), secret-scan.mjs
 docs/            Approved planning deliverables (PRD, requirements, architecture, phase strategy)
@@ -48,11 +49,27 @@ Then open <http://localhost:8080>. You see the sign-in screen. New accounts are 
 ### Demo accounts (development only)
 
 ```bash
-# needs DATABASE_URL (app_runtime), DATABASE_PLATFORM_URL (app_platform) and SEED_PASSWORD in .env
+# needs DATABASE_URL (app_runtime), DATABASE_PLATFORM_URL (app_platform), the migration
+# connection (DATABASE_MIGRATION_URL) and SEED_PASSWORD in .env
 npm run dev:seed -w apps/api
 ```
 
 This creates two tenants (`DEMO`, `DEMO-2`), each with a company, its Head Office branch and warehouses, and three accounts that sign in with `SEED_PASSWORD`: `owner@demo.stockwise.test` (Tenant Owner of `DEMO`) and `owner2@demo.stockwise.test` (Tenant Owner of `DEMO-2`), who must set up two-step verification at first sign-in, and `staff@demo.stockwise.test` (Warehouse Staff at `WH-JKT` in `DEMO`, Sales Staff for company `CVCS` in `DEMO-2`: chooses a tenant after sign-in). The **Organization** page shows each account's roles and the units they can see. Owners also see **Organization setup**, where companies and their units, settings, tax locations and numbering are managed. Running the seed again changes nothing. The seed refuses to run when `NODE_ENV=production`.
+
+The seed also creates three platform operators, `operator1@platform.stockwise.test` to `operator3@platform.stockwise.test`. An operator signs in on the same screen, must set up two-step verification, and then sees the **platform console** instead of a tenant.
+
+### The first platform operator
+
+Platform operators create tenants, suspend and reactivate them, change a person's sign-in address and read the platform audit trail. They cannot open tenant data. No request to the API can create an operator: it takes the migration credential, and it is recorded in the platform audit trail.
+
+```bash
+# Docker Compose
+docker compose run --rm migrate node apps/api/dist/db/cli.js operator --email you@example.com --name "Your Name"
+# on the host
+npm run platform:operator -- --email you@example.com --name "Your Name"
+```
+
+The command prints no password. The new operator chooses one with **Forgot your password?** on the sign-in page and sets up two-step verification at the first sign-in. The address must not belong to a tenant user.
 
 - API through the web container: `http://localhost:8080/api/v1/health`, `http://localhost:8080/api/v1/ready`
 - PostgreSQL is published on `127.0.0.1:${POSTGRES_HOST_PORT:-5432}` for local tools only.
@@ -65,14 +82,15 @@ Requires Node.js ≥ 22.18 and a PostgreSQL ≥ 15 you can connect to.
 
 ```bash
 npm ci
-cp .env.example .env          # set DATABASE_ADMIN_URL, the DB_*_PASSWORD values, and DATABASE_URL (app_runtime)
+cp .env.example .env          # set DATABASE_ADMIN_URL, the DB_*_PASSWORD values, DATABASE_URL (app_runtime)
+                              # and DATABASE_PLATFORM_URL (app_platform)
 npm run db:setup              # create roles and apply migrations
 npm run dev:api               # http://localhost:3000/api/v1/health
 npm run dev:worker            # background jobs (Graphile Worker)
 npm run dev:web               # http://localhost:5173 (proxies /api to the API)
 ```
 
-`DATABASE_URL` (API and worker) must use `app_runtime`. Migrations use `app_owner` through `DATABASE_MIGRATION_URL` (or `DATABASE_ADMIN_URL` + `DB_OWNER_PASSWORD`). `app_platform` is never the application's ordinary role, and both the API and the worker refuse to start with `app_owner`, `app_platform` or a superuser.
+`DATABASE_URL` (API and worker) must use `app_runtime`. Migrations use `app_owner` through `DATABASE_MIGRATION_URL` (or `DATABASE_ADMIN_URL` + `DB_OWNER_PASSWORD`). `DATABASE_PLATFORM_URL` (API only) must use `app_platform`; it serves platform administration and nothing else. The API and the worker refuse to start when a connection uses the wrong role, an owner role or a superuser.
 
 ## Health endpoints
 
@@ -101,7 +119,7 @@ Details: [ADR-006](docs/architecture-decisions/ADR-006-authentication-and-sessio
 
 - Passwords: argon2id (64 MiB, 3 iterations, 4 lanes), 15–128 characters, no composition rules, screened against a small offline blocklist. Sign-in errors never say whether the account exists.
 - Sessions are server-side. The browser holds two opaque tokens in `HttpOnly`, `Secure`, `SameSite=Strict`, host-only cookies; the database stores only their SHA-256 digests. Access 10 min, idle 30 min, absolute 12 h; refresh tokens rotate, and reuse of an old one revokes the session.
-- Two-step verification: TOTP (any authenticator app) with 10 single-use recovery codes. It is mandatory for Tenant Owners and Tenant Administrators. TOTP secrets are encrypted with AES-256-GCM using keys from `MFA_ENCRYPTION_KEYS` (never stored in the database).
+- Two-step verification: TOTP (any authenticator app) with 10 single-use recovery codes. It is mandatory for Tenant Owners, Tenant Administrators and platform operators. TOTP secrets are encrypted with AES-256-GCM using keys from `MFA_ENCRYPTION_KEYS` (never stored in the database).
 - The tenant is chosen after sign-in and stored on the session; every tenant request re-checks the membership. The browser never supplies a trusted tenant id.
 - State-changing requests need an allowed `Origin` (`APP_ORIGINS`) and the `X-Stockwise-Request` header; no CORS is granted.
 - Repeated failures are rate limited per account, account+IP and IP (429 with `Retry-After`).
@@ -118,16 +136,16 @@ Details: [ADR-006](docs/architecture-decisions/ADR-006-authentication-and-sessio
 
 Details: [docs/09-database-design.md](docs/09-database-design.md).
 
-| Role           | Used by        | Can                                                                           |
-| -------------- | -------------- | ----------------------------------------------------------------------------- |
-| `app_owner`    | Migrations     | Owns all schemas and tables. Never used by the API                            |
-| `app_runtime`  | API and worker | Minimal DML, always subject to RLS. Not superuser, no BYPASSRLS, owns nothing |
-| `app_platform` | Platform paths | Manages the tenant registry. No access to tenant-owned tables                 |
+| Role           | Used by        | Can                                                                                             |
+| -------------- | -------------- | ----------------------------------------------------------------------------------------------- |
+| `app_owner`    | Migrations     | Owns all schemas and tables. Never used by the API                                              |
+| `app_runtime`  | API and worker | Minimal DML, always subject to RLS. Not superuser, no BYPASSRLS, owns nothing                   |
+| `app_platform` | API (platform) | Manages the tenant registry, writes and reads the platform audit trail. Cannot read tenant data |
 
 - Tenant data is reachable only inside `withTenantTransaction`, which sets `app.tenant_id` **transaction-locally** (`set_config(..., true)`). Pooled connections never carry a tenant between requests.
 - Every tenant-owned table has RLS **enabled and forced**. Without a tenant context, queries raise `tenant context is not set` (fail closed).
 - References between tenant-owned tables use composite `(tenant_id, id)` foreign keys, so cross-tenant references are impossible.
-- The API and the worker refuse to start if their database role could bypass RLS or is `app_owner`/`app_platform`.
+- The API and the worker refuse to start if their database role could bypass RLS or is `app_owner`/`app_platform`. The platform connection is checked the same way and must be exactly `app_platform`.
 - Migrations are forward-only SQL files, applied atomically: `npm run db:setup`, `npm run db:migrate`, `npm run db:status`.
 
 ## Quality checks

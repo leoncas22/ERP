@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | Document | Database Design: conventions, tenant isolation, roles, migrations, and the physical model per slice |
-| Version | 0.7 (P0.2 and P0.3 slices **approved** by the PO on 2026-12-18; P0.4 slice **approved** on 2026-12-22, [strategy §8.5](delivery-phase-strategy.md) Q-01; P0.5a slice **approved** on 2026-12-22 with decisions DB-14…DB-19, [strategy §8.6](delivery-phase-strategy.md); P0.5b slice **approved** on 2026-12-24 with decisions DB-20…DB-27, [strategy §8.10](delivery-phase-strategy.md); P0.5c slice **approved** on 2026-12-24 with decisions DB-28…DB-36, [strategy §8.12](delivery-phase-strategy.md); P0.5d slice **approved** on 2026-12-24 with decisions DB-37…DB-42, [strategy §8.14](delivery-phase-strategy.md)) |
+| Version | 0.8 (P0.2 and P0.3 slices **approved** by the PO on 2026-12-18; P0.4 slice **approved** on 2026-12-22, [strategy §8.5](delivery-phase-strategy.md) Q-01; P0.5a slice **approved** on 2026-12-22 with decisions DB-14…DB-19, [strategy §8.6](delivery-phase-strategy.md); P0.5b slice **approved** on 2026-12-24 with decisions DB-20…DB-27, [strategy §8.10](delivery-phase-strategy.md); P0.5c slice **approved** on 2026-12-24 with decisions DB-28…DB-36, [strategy §8.12](delivery-phase-strategy.md); P0.5d slice **approved** on 2026-12-24 with decisions DB-37…DB-42, [strategy §8.14](delivery-phase-strategy.md); P0.5e slice awaits approval with decisions DB-43…DB-54, [strategy §8.15](delivery-phase-strategy.md)) |
 | Date | 2026-12-24 |
 | Scope of this version | P0.2 slice: database roles, migration mechanism, tenant context, RLS, tenant registry, idempotency store (§5.1–5.2). P0.3 slice: audit records (§5.4), background-job schema (§5.5), data classification catalog and audit allow-lists (§10). P0.4 slice: identity context (§4.4), identities, memberships and sessions (§5.6), MFA factors and recovery codes (§5.7), rate limits (§5.8), the security audit trail and trusted client IP (§5.9). P0.5a slice (proposed): organization units (§5.10), role assignments and the backfill of `privileged` (§5.11), migration 0006, entity policies (§10.4), decisions DB-14…DB-19 and the decided DB-02/DB-10 (§11). Later slices are added as their phases are authorized |
 | Baseline | [08 System Architecture](08-system-architecture.md) §4.1, §5, §6.1, §9.1, §13.3 · [ADR-002](architecture-decisions/ADR-002-multi-tenant-isolation.md) · [ADR-003](architecture-decisions/ADR-003-data-access-and-authorization.md) · [ADR-009](architecture-decisions/ADR-009-backend-framework-and-data-access.md) · [ADR-011](architecture-decisions/ADR-011-decimal-arithmetic-and-time.md) |
@@ -17,7 +17,7 @@ This document fixes how STOCKWISE stores data so that tenant isolation is enforc
 
 **In this version:** conventions; the tenant-owned table pattern; roles and grants; migrations; tenant context and RLS; three application tables (`tenancy.tenants`, `kernel.idempotency_records`, `audit.audit_events`); the Graphile Worker job schema; the classification catalog.
 
-**Since then:** identities, sessions and memberships (P0.4, §5.6–5.9); organization units and role assignments (P0.5a, §5.10–5.11); organization management (P0.5b, §5.12); invitations, user administration and email jobs (P0.5c, §5.13); password reset and security email (P0.5d, §5.14).
+**Since then:** identities, sessions and memberships (P0.4, §5.6–5.9); organization units and role assignments (P0.5a, §5.10–5.11); organization management (P0.5b, §5.12); invitations, user administration and email jobs (P0.5c, §5.13); password reset and security email (P0.5d, §5.14); platform administration and the platform audit trail (P0.5e, §5.15).
 
 **Not in this version** (added by their phases): Tax Business Locations, company settings, invitations, platform tables, support sessions and the audit read path (P0.5b–i); master data, ledger, documents (P1–P3); reporting views (P4). §9 lists the planned schemas.
 
@@ -100,7 +100,7 @@ Before a tenant is selected, a signed-in user must be able to list **their own**
 
 <a id="5-physical-model-p02-slice"></a>
 
-## 5. Physical model (P0.2–P0.5d slices)
+## 5. Physical model (P0.2–P0.5e slices)
 
 ### 5.1 `tenancy.tenants` — tenant registry (global)
 
@@ -128,6 +128,8 @@ Requirement: FR-ORG-01, W01, W25. Migration `0002_tenant_registry`.
 | `tenants_platform_registry` | `app_platform`, ALL | `true`: the platform manages the registry. The table holds registry metadata only, no business data (BR-TEN-07) |
 
 Grants: `app_runtime` SELECT. `app_platform` SELECT, INSERT, UPDATE (no DELETE).
+
+**Since P0.5e** a trigger allows only the status changes of W25, and `app_runtime` may make one of them: `PROVISIONED → ACTIVE` for its own tenant (§5.15).
 
 The registry is a **global** table, not a tenant-owned one: it has no `tenant_id` column because each row *is* a tenant. It is still protected by RLS.
 
@@ -568,6 +570,42 @@ Grants for `app_runtime`: SELECT, INSERT, DELETE, and UPDATE of `identity_id`, `
 
 **Verification:** `test/password-reset.integration.test.ts` (own database, HTTP, the real worker, in-memory mail transport), including a scan of every table, the logs and the responses for the token.
 
+### 5.15 Platform administration and platform audit trail (P0.5e)
+
+Requirement: FR-ORG-01, FR-ORG-04, FR-MFA-08, PD-03, Q-12, BR-TEN-07, SD-05. Migration `0010_platform_administration`. Code: `apps/api/src/platform/`, `src/iam/platform-operators.ts`, `owner-invitations.ts`, `email-change.ts`, `src/audit/platform-events.ts`.
+
+**Connections (DB-43).** The API has a second, small pool as `app_platform` (`DATABASE_PLATFORM_URL`). Only the routes under `/platform` use it. Each command is one transaction of that role: the change, its audit record and the queued email commit together (SD-05). A mistake in a platform route therefore cannot show tenant data: the role has no privilege on it.
+
+**Operators (DB-44, DB-45).** `iam.platform_role_assignments` (`identity_id`, `role_code` = `PSA`). `app_runtime` and `app_platform` can read it; only `app_owner` can insert, so no request can create an operator. The command `npm run platform:operator` does, and the grant is a platform audit record with actor `system:operator-cli`. An operator is never a tenant member and a member is never an operator: a trigger on each table locks the identity row and checks the other table, also when both happen at once.
+
+**`audit.platform_events`** (global, append-only, RLS)
+
+| Column | Notes |
+|---|---|
+| `id`, `occurred_at` | `clock_timestamp()`, so that several records of one transaction keep their order |
+| `actor_type`, `actor_id`, `action`, `target_type`, `target_id`, `correlation_id`, `ip`, `user_agent`, `changes`, `metadata` | As in `audit.audit_events` (§5.4): same checks, same allow-list and redaction. `action` starts with `platform.` |
+| `context_tenant_id` | The tenant the action was about, or null. Not a `tenant_id`: the row does not belong to the tenant |
+
+| Role | May |
+|---|---|
+| `app_platform` | SELECT and INSERT |
+| `app_runtime` | INSERT of `platform.tenant.activated` for its own tenant only. No SELECT |
+| Everybody, `app_owner` included | No UPDATE, DELETE or TRUNCATE (triggers) |
+
+**Tenant status.** The trigger `tenants_status_transition` allows a new row only as PROVISIONED, then `PROVISIONED → ACTIVE`, `ACTIVE → SUSPENDED` and `SUSPENDED → ACTIVE`. `app_runtime` may only activate its own tenant, and only once it has an ACTIVE Owner (policy `tenants_runtime_activate`). The acceptance of the first Owner does this in its own transaction (DB-35, DB-46).
+
+**Suspension waits for writes (DB-47).** Every tenant write takes a share lock on its tenant row before anything else, and suspending takes a stronger one. So suspension waits for writes in progress, and a later write waits and then gets `TENANT_SUSPENDED`. Background jobs follow the same rule, except notifications (05 SY-05).
+
+**First Owner invitation (DB-48).** `iam.invitations` gains `invitee_name` (≤ 120, a suggestion for the accept screen). `app_platform` can see, create, renew and revoke invitations only while the tenant is PROVISIONED, only for the role TO on the whole tenant. It can clear a link digest but never set or read one. After the first acceptance it sees no invitation of the tenant any more.
+
+**Changing an address (DB-49, DB-50).** `iam.email_changes` (`identity_id`, `previous_email`, `new_email`, `changed_by`, `changed_at`) is written once per change. `app_runtime` reads it; nobody updates it. `app_platform` may read `id, email, display_name, status` of an identity and update the address, and may end sessions. It cannot read password hashes, factors or tokens. All security notices of the next 30 days also go to the previous address, unless that address is somebody else's account by then. They never contain a link.
+
+**Queue (DB-51).** `kernel.enqueue_platform_job(name, payload, max_attempts)` is SECURITY DEFINER and accepts three jobs only: the Owner invitation email, the notice of a suspension or reactivation, and the notice of a changed address. `app_platform` has no other access to the queue.
+
+**The tenant's own trail.** Suspension and reactivation are also written to `audit.audit_events` of the tenant, without the reason and without the operator's IP address. `app_platform` can insert these two actions and read nothing there.
+
+**Verification:** `test/platform.integration.test.ts` and `test/platform-isolation.integration.test.ts` (each with its own database). The second one compares every privilege of `app_platform` with a fixed list.
+
 ## 6. Roles and privileges
 
 ### 6.1 Roles
@@ -578,17 +616,17 @@ Created by the admin bootstrap (`apps/api/src/db/bootstrap.ts`), not by migratio
 |---|---|---|---|
 | `app_owner` | Migrations only | LOGIN, NOSUPERUSER, NOBYPASSRLS, NOCREATEDB, NOCREATEROLE, NOREPLICATION | CONNECT, CREATE, TEMPORARY |
 | `app_runtime` | API and the background worker | same as above | CONNECT |
-| `app_platform` | Platform registry paths | same as above | CONNECT |
+| `app_platform` | The API's second connection: platform administration only (§5.15) | same as above | CONNECT |
 
 `PUBLIC` loses all database privileges and `CREATE` on schema `public`. No role is a member of another, so the runtime role cannot `SET ROLE app_owner`. 08 §5.5 also lists `app_reporting` and `maintenance`; they are created by the phases that need them (P4.1 reporting, audit retention).
 
 ### 6.2 Object ownership and grants
 
-`app_owner` owns every schema, table and function, including the migration bookkeeping schema `migration`. Grants per object are in §5 and in the migration files. Functions have `EXECUTE` revoked from `PUBLIC` and granted explicitly.
+`app_owner` owns every schema, table and function, including the migration bookkeeping schema `migration`. Grants per object are in §5 and in the migration files. Functions have `EXECUTE` revoked from `PUBLIC` and granted explicitly. One function runs with the rights of its owner: `kernel.enqueue_platform_job` (§5.15). Its `search_path` is fixed.
 
 ### 6.3 Runtime self-check (ADR-002 mandatory control)
 
-At startup the API **and the worker** run `assertRuntimeRoleIsSafe` (`apps/api/src/db/runtime-role.ts`) and **refuse to start** (exit 1) if their role is a superuser, has BYPASSRLS, owns any non-system schema or relation, or is a member of a role that does. Since P0.3 the check also rejects the roles `app_owner` and `app_platform` by name: neither is ever the ordinary application role (PO instruction of 2026-12-18, §4). An unreachable database is retried for about a minute. Verified in Docker (P0.2): started with the superuser URL, the API logs the violations and exits with code 1.
+At startup the API **and the worker** run `assertRuntimeRoleIsSafe` (`apps/api/src/db/runtime-role.ts`) and **refuse to start** (exit 1) if their role is a superuser, has BYPASSRLS, owns any non-system schema or relation, or is a member of a role that does. Since P0.3 the check also rejects the roles `app_owner` and `app_platform` by name: neither is ever the ordinary application role (PO instruction of 2026-12-18, §4). Since P0.5e the API checks its second connection as well: it must be exactly `app_platform`, under the same rules. An unreachable database is retried for about a minute. Verified in Docker (P0.2): started with the superuser URL, the API logs the violations and exits with code 1.
 
 ## 7. Migrations
 
@@ -617,6 +655,7 @@ Migrations so far:
 | `0007_organization_management` (P0.5b) | Company settings and identity columns, base-currency trigger; `tenancy.tax_business_locations`; branch time zone and tax location link; `version` on managed tables; `tenancy.numbering_settings`, `tenancy.document_prefixes` with defaults for existing companies; column-limited UPDATE grants (§5.12) |
 | `0008_users_and_invitations` (P0.5c) | Drops `iam.memberships.privileged`; `version` on memberships; `iam.invitations`, `iam.invitation_roles`, `tenancy.tenant_security_settings`; `iam.current_invitation_digest()`, `iam.is_own_tenant()`; DELETE on `iam.role_assignments` (§5.13) |
 | `0009_password_reset` (P0.5d) | `iam.password_reset_tokens` with column-limited UPDATE grants (§5.14). Adds only; compatible with the P0.5c API |
+| `0010_platform_administration` (P0.5e) | `iam.platform_role_assignments`, `audit.platform_events`, `iam.email_changes`; `iam.invitations.invitee_name`; status trigger on `tenancy.tenants`; policies and column-limited grants for `app_platform`; `kernel.enqueue_platform_job` (§5.15). Changes no existing row |
 
 ## 8. Verification
 
@@ -671,9 +710,9 @@ P0.4 mutation checks: CSRF hook removed → 1 failure; revoked sessions accepted
 
 | Schema | Module | Arrives with |
 |---|---|---|
-| `iam` (extended) | MFA reset paths T and P, platform role assignments, ownership transfers (role assignments: §5.11, P0.5a; invitations: §5.13, P0.5c; password reset: §5.14, P0.5d) | P0.5e–P0.5h |
+| `iam` (extended) | MFA reset paths T and P, ownership transfers (role assignments: §5.11, P0.5a; invitations: §5.13, P0.5c; password reset: §5.14, P0.5d; platform operators: §5.15, P0.5e) | P0.5f–P0.5h |
 | `tenancy` (extended) | Tax Business Locations, company settings, numbering (P0.5b), support sessions (P0.5g), period lock (P1.4). Organization units: §5.10, P0.5a | P0.5b, P0.5g, P1.4 |
-| `audit` (extended) | Platform-level audit for platform actions (tenant provisioning, support grants); monthly partitioning and retention purge | Organization / support access phases; DB-05 |
+| `audit` (extended) | Support grants in the platform trail (§5.15); monthly partitioning and retention purge | P0.5g; DB-05 |
 | `mdm`, `inventory`, `valuation`, `procurement`, `sales`, `finance`, `tax`, `approvals`, `notifications`, `reporting` | Business modules (08 §4.1) | P1–P4 |
 
 Every new table follows §2–§3, and the conformance tests apply to it automatically.
@@ -721,6 +760,9 @@ Approved policy: strategy §2.4 (PO data-protection rules 1–10). Code: `apps/a
 | `tenancy.security_settings` (P0.5c) | `second_factor_for_all`: INTERNAL | — |
 | `iam.notification` (P0.5c) | — | `kind`, `recipient_membership_id`: INTERNAL |
 | `iam.identity` (security events, P0.5d additions) | — | `kind` (which email was sent), `permission` (which one was missing): INTERNAL. `attempted_email` is also written for every reset request, masked |
+| `iam.identity` (platform trail, P0.5e) | `email`: RESTRICTED, masked | `reason`, `sessions_revoked`: INTERNAL |
+| `iam.platform_operator` (P0.5e) | `email`: RESTRICTED, masked. `role_code`: INTERNAL | `account` (`created` or `existing`), `sessions_revoked`: INTERNAL |
+| `iam.identity` (security events, P0.5e additions) | — | `former_address` (the notice went to a previous address): INTERNAL |
 
 Later modules add their policies (for example cost fields as CONFIDENTIAL; the NPWP or NIK of an individual and bank accounts as RESTRICTED) in the phase that introduces the entity. A company NPWP is INTERNAL (FR-ORG-03).
 
@@ -773,12 +815,25 @@ pino censors credential-named keys at the top level and one level down, `Authori
 | DB-40 | **P0.5d, approved.** The table is global without RLS (DB-10). The runtime role cannot change the address or the expiry. A link belongs to the address it was sent to and stops working when the account's address changes |
 | DB-41 | **P0.5d, approved.** Lock order identity → reset rows, and a second look at `password_changed_at` during sign-in (§5.14) |
 | DB-42 | **P0.5d, approved.** Email about a person's own account is a system job without tenant context; each tenant's Owners are told by a tenant job that can only be queued for the person's own tenants |
+| DB-43 | **P0.5e, proposed.** Platform routes use a second pool as `app_platform`, checked at startup, instead of the runtime role with extra rights |
+| DB-44 | **P0.5e, proposed.** Operators are added only with the owner credential (command line or development seed), and each grant is audited. There is no endpoint and no command to remove one yet (P0.5e report, N-9) |
+| DB-45 | **P0.5e, proposed.** Operator accounts and tenant accounts are strictly separate, enforced by triggers. A person who does both jobs has two addresses |
+| DB-46 | **P0.5e, proposed.** A tenant becomes ACTIVE when its first Owner accepts, before that Owner has set up MFA. The Owner can do nothing until MFA is set up (IAM-06), so waiting would add a state without protection. Recorded in both trails |
+| DB-47 | **P0.5e, proposed.** Lock on the tenant row between writes and suspension. Writes of one tenant do not wait for each other |
+| DB-48 | **P0.5e, proposed.** The platform handles an Owner invitation only while the tenant is PROVISIONED and can never obtain a working link. Another address revokes the first invitation |
+| DB-49 | **P0.5e, proposed.** Address change in one step by one operator, with a reason, the new address typed twice and a fresh authenticator code. Not for operator accounts. See the risk in the P0.5e report, N-8 |
+| DB-50 | **P0.5e, proposed.** The previous address receives every security notice for 30 days (FR-MFA-08), also after a second change, and never a link |
+| DB-51 | **P0.5e, proposed.** First SECURITY DEFINER function of the project. DB-32 avoided them, but the alternative was to give the platform role the whole job queue |
+| DB-52 | **P0.5e, proposed.** The tenant sees that it was suspended and by whom (id), not why. The reason stays in the platform trail |
+| DB-53 | **P0.5e, proposed.** `occurred_at` of platform events is the clock time, not the transaction time, so that the records of one command keep their order |
+| DB-54 | **P0.5e, proposed.** A reset link also dies when the address changes between opening and using it: the check is repeated under the lock |
 | DB-08 | Completed jobs are deleted by Graphile Worker; permanently failed jobs remain in `graphile_worker._private_jobs` until cleaned. A cleanup schedule (Graphile `cleanup` tasks) and an operator view belong to P4.5 operations |
 
 ## 12. Change log
 
 | Version | Date | Summary |
 |---|---|---|
+| 0.8 | 2026-12-24 | P0.5e slice, written with the code: platform operators, platform audit trail, tenant status, first Owner invitation, address changes (§5.15), second connection (§6), migration 0010, entity policies (§10.4), decisions DB-43…DB-54 |
 | 0.7 | 2026-12-24 | P0.5d slice, written with the code: password-reset links and security email (§5.14), migration 0009, metadata policy (§10.4), decisions DB-37…DB-42 |
 | 0.6 | 2026-12-24 | P0.5c slice, written with the code: invitations, tenant security settings, invitation context (§4.4), `privileged` dropped, token life cycle and locking (§5.13), migration 0008, entity policies (§10.4), decisions DB-28…DB-36 |
 | 0.5 | 2026-12-22 | P0.5b slice, written with the code (strategy §8.7): company settings and identity, Tax Business Locations, branch time zone and tax location link, row versions, numbering (§5.12), migration 0007, entity policies (§10.4), concurrency rule, decisions DB-20…DB-27 |
