@@ -2,18 +2,18 @@
 
 Multi-tenant, multi-company enterprise business management for Indonesia: inventory, procure-to-pay and order-to-cash. This is a **portfolio reference implementation** that demonstrates enterprise patterns. It is **not certified tax-compliance software**.
 
-> **Status: P0.1–P0.4, P0.5a and P0.5b complete and approved** (repository and app shell; database roles, migrations, tenant context and row-level security; API runtime, localization, jobs and audit writer; authentication, sessions and MFA; role-based access control and organization units; organization management). The rest of P0.5 follows the [P0.5 plan](docs/phase-reports/P0.5-plan.md).
-> P0.4 added sign-in with server-side sessions, TOTP two-step verification with recovery codes, tenant selection and CSRF protection ([P0.4 report](docs/phase-reports/P0.4-report.md)). P0.5a added the predefined roles with company, branch and warehouse scopes ([P0.5a report](docs/phase-reports/P0.5a-report.md)). P0.5b adds management of companies, branches, business units, warehouses and tax locations, company settings with NPWP, NITKU and NIB, and document numbering. There are no business transactions yet. Each phase starts only after explicit Product Owner approval. See [docs/delivery-phase-strategy.md](docs/delivery-phase-strategy.md).
+> **Status: P0.1–P0.4, P0.5a and P0.5b complete and approved** (repository and app shell; database roles, migrations, tenant context and row-level security; API runtime, localization, jobs and audit writer; authentication, sessions and MFA; role-based access control and organization units; organization management). **P0.5c** (users, invitations, role administration and email) is implemented and awaits review. The rest of P0.5 follows the [P0.5 plan](docs/phase-reports/P0.5-plan.md).
+> P0.4 added sign-in with server-side sessions, TOTP two-step verification with recovery codes, tenant selection and CSRF protection ([P0.4 report](docs/phase-reports/P0.4-report.md)). P0.5a added the predefined roles with company, branch and warehouse scopes ([P0.5a report](docs/phase-reports/P0.5a-report.md)). P0.5b adds management of companies, branches, business units, warehouses and tax locations, company settings with NPWP, NITKU and NIB, and document numbering. P0.5c adds user administration: email invitations, role changes, disabling users and MFA for everyone. There are no business transactions yet. Each phase starts only after explicit Product Owner approval. See [docs/delivery-phase-strategy.md](docs/delivery-phase-strategy.md).
 
 ## Stack
 
-| Layer    | Choice                                                                                        |
-| -------- | --------------------------------------------------------------------------------------------- |
-| Frontend | React 19, TypeScript, Vite, Tailwind CSS 4 (monochrome tokens only)                           |
-| Backend  | Node.js 22, TypeScript, Fastify 5, Zod, pino, i18next, Luxon, Graphile Worker (jobs)          |
-| Database | PostgreSQL 18, Kysely + node-postgres                                                         |
-| Tooling  | npm workspaces, ESLint (typescript-eslint), Prettier, Vitest                                  |
-| Local    | Docker Compose: `db`, `migrate` (one-shot roles + migrations), `api`, `worker`, `web` (Caddy) |
+| Layer    | Choice                                                                                                                        |
+| -------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Frontend | React 19, TypeScript, Vite, Tailwind CSS 4 (monochrome tokens only)                                                           |
+| Backend  | Node.js 22, TypeScript, Fastify 5, Zod, pino, i18next, Luxon, Graphile Worker (jobs)                                          |
+| Database | PostgreSQL 18, Kysely + node-postgres                                                                                         |
+| Tooling  | npm workspaces, ESLint (typescript-eslint), Prettier, Vitest                                                                  |
+| Local    | Docker Compose: `db`, `migrate` (one-shot roles + migrations), `api`, `worker`, `mailpit` (local mail catcher), `web` (Caddy) |
 
 The architecture decisions are recorded in [docs/08-system-architecture.md](docs/08-system-architecture.md) and [docs/architecture-decisions/](docs/architecture-decisions/README.md).
 
@@ -43,7 +43,7 @@ cp .env.example .env          # set POSTGRES_PASSWORD, the three DB_*_PASSWORD v
 docker compose up --build
 ```
 
-Then open <http://localhost:8080>. You see the sign-in screen. Accounts are created by invitation in a later phase; for local development, create demo accounts with the seed (below). After sign-in the status screen shows **API: Operational** and **Database: Connected**. The **EN | ID** switch changes the language immediately and, when signed in, is saved on the account.
+Then open <http://localhost:8080>. You see the sign-in screen. New accounts are created by invitation; for local development, create demo accounts with the seed (below) and invite people from **Administration › Users**. Emails go to Mailpit at <http://localhost:8025> and never leave your machine. After sign-in the status screen shows **API: Operational** and **Database: Connected**. The **EN | ID** switch changes the language immediately and, when signed in, is saved on the account.
 
 ### Demo accounts (development only)
 

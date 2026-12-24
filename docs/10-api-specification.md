@@ -3,8 +3,8 @@
 | Field | Value |
 |---|---|
 | Document | API specification: conventions, and the endpoint contracts of each implementation sub-step |
-| Version | 0.2 (conventions as built in P0.3–P0.4; P0.5a slice **approved** on 2026-12-22 with API-01…API-05, [strategy §8.6](delivery-phase-strategy.md); P0.5b slice **approved** on 2026-12-24 with API-06…API-12, [strategy §8.10](delivery-phase-strategy.md)) |
-| Date | 2026-12-22 |
+| Version | 0.3 (P0.5c slice **awaiting PO approval** with the [P0.5c report](phase-reports/P0.5c-report.md), decisions API-13…API-19; conventions as built in P0.3–P0.4; P0.5a slice **approved** on 2026-12-22 with API-01…API-05, [strategy §8.6](delivery-phase-strategy.md); P0.5b slice **approved** on 2026-12-24 with API-06…API-12, [strategy §8.10](delivery-phase-strategy.md)) |
+| Date | 2026-12-24 |
 | Staging | Written **in slices** (DC-14; PO decision Q-02 of 2026-12-22, [strategy §8.5](delivery-phase-strategy.md)). Each sub-step's slice is approved at the start of that sub-step and before its code. The full endpoint catalog for P0.5 is in [P0.5 plan §3.2](phase-reports/P0.5-plan.md) |
 | Baseline | [03 FRS](03-functional-requirements.md) §2 (exception catalog) · [05 role and permission matrix](05-role-permission-matrix.md) · [08](08-system-architecture.md) §6, §12.4 · [ADR-003](architecture-decisions/ADR-003-data-access-and-authorization.md) · [ADR-006](architecture-decisions/ADR-006-authentication-and-sessions.md) · [09](09-database-design.md) |
 | Implementation | `apps/api/src/app.ts`, `apps/api/src/kernel/errors.ts`, `apps/api/src/iam/routes.ts`, `apps/api/src/routes/`, `apps/api/src/tenancy/` |
@@ -234,7 +234,7 @@ No new code. Used: `UNAUTHENTICATED` 401, `MFA_ENROLLMENT_REQUIRED` 403, `TENANT
 
 ## 4. P0.5b slice
 
-Scope: [P0.5 plan §5 P0.5b](phase-reports/P0.5-plan.md) (b-1…b-9); schema [09 §5.12](09-database-design.md). Written with the code in one round (strategy §8.7); decisions API-06…API-12 in §5. Implementation: `apps/api/src/tenancy/org-routes.ts` (reads), `org-admin-routes.ts` (commands), `route-support.ts`, `management.ts`.
+Scope: [P0.5 plan §5 P0.5b](phase-reports/P0.5-plan.md) (b-1…b-9); schema [09 §5.12](09-database-design.md). Written with the code in one round (strategy §8.7); decisions API-06…API-12 in §6. Implementation: `apps/api/src/tenancy/org-routes.ts` (reads), `org-admin-routes.ts` (commands), `route-support.ts`, `management.ts`.
 
 ### 4.1 Endpoints
 
@@ -323,7 +323,60 @@ Every successful command writes one audit record in the same transaction, actor 
 
 `test/org-management.integration.test.ts` (25 tests, real PostgreSQL through HTTP, including two concurrency tests), `test/org-settings.test.ts` (13 unit tests), `test/routes.test.ts` (route set; `401` before validation on every organization route; CSRF), conformance in `tenant-isolation.integration.test.ts`, migration tests for 0007. The permission matrix test runs every write action for TO, TA, CM, PUR, SAL, FIN, WH, AUD, AUDX and a member without a role, and derives the expected `2xx`, `403` or `404` from the policy engine fed the same assignments.
 
-## 5. Decisions
+## 5. P0.5c slice
+
+Scope: [P0.5 plan §5 P0.5c](phase-reports/P0.5-plan.md) (c-1…c-11); schema [09 §5.13](09-database-design.md). Conventions as in §1.2 and §4.6. Implementation: `apps/api/src/iam/user-routes.ts`, `members.ts`, `invitations.ts`, `tenant-security.ts`, `routes.ts`, `service.ts`.
+
+### 5.1 Endpoints
+
+Permissions are at tenant scope (05: TO, TA). "Owner rule": roles or users with TO also need `tenant.owner.manage` (TO only).
+
+| Method and path | Permission | Success |
+|---|---|---|
+| `GET /api/v1/users?status=&limit=&cursor=` | `tenant.user.role_assign` | `200` list, ordered by email |
+| `PUT /api/v1/users/{id}/roles`, body `{ version, roles }` | `tenant.user.role_assign`; owner rule | `200` user |
+| `POST /api/v1/users/{id}/disable`, body `{ version, reason }` | `tenant.user.disable`; users with TO or TA need `tenant.owner.manage` | `200` user |
+| `POST /api/v1/users/{id}/enable`, body `{ version }` | as disable | `200` user |
+| `GET /api/v1/invitations?status=&limit=&cursor=` | `tenant.user.invite` | `200` list, ordered by email |
+| `POST /api/v1/invitations` + `Idempotency-Key`, body `{ email, roles, message? }` | `tenant.user.invite` and `tenant.user.role_assign`; owner rule | `201` invitation |
+| `POST /api/v1/invitations/{id}/resend`, `…/revoke`, body `{ version }` | as create, on the invitation's roles | `200` invitation |
+| `GET`, `PATCH /api/v1/tenant/security`, body `{ version, mfaRequiredForAll }` | `tenant.mfa.policy.manage` | `200` settings |
+| `POST /api/v1/auth/invitations/preview`, body `{ token }` | None: the token is the authorization | `200` `{ tenantName, email, expiresAt, accountExists }` |
+| `POST /api/v1/auth/invitations/accept`, body `{ token, account? }` | The token; for an existing account also a session of that account | `200` `{ state }`, session cookies |
+
+A role is `{ "role": "WH", "scope": { "level": "W", "warehouseId": "…" } }`. `level` is `T`, `C`, `B` or `W` with exactly the matching id (`companyId`, `branchId`, `warehouseId`). There is no business-unit scope (US-IAM-02 AC2). `PUT …/roles` replaces the whole list; an identical list changes nothing. `account` is `{ displayName, password, language }`.
+
+- User: `id` (membership), `email`, `displayName`, `status`, `isSelf`, `roles`, `version`, `createdAt`.
+- Invitation: `id`, `email`, `message`, `status` (`INVITED`, `EXPIRED`, `ACCEPTED`, `REVOKED`), `roles`, `invitedBy`, `expiresAt`, `lastSentAt` (null until the email is sent), `version`, `createdAt`. Never the token.
+
+### 5.2 Rules and their errors
+
+| Rule | Answer |
+|---|---|
+| Changing your own roles, Owners included (AZ-10) | `403 SELF_ROLE_ASSIGNMENT_PROHIBITED` |
+| Removing or disabling the last ACTIVE Owner | `409 LAST_OWNER` |
+| Administrator acting on an Owner role; disabling or enabling an Administrator | `403 FORBIDDEN` |
+| Role not allowed at that scope level | `422 VALIDATION_FAILED` (`roles.N.scope.level`) |
+| Unit unknown in this tenant | `404 NOT_FOUND` |
+| Address already a user (also a disabled one: enable them) or already invited | `422 VALIDATION_FAILED` (`email` `already_member` / `already_invited`) |
+| Roles of a disabled user; disabling twice; resending or revoking a closed invitation | `409 INVALID_STATUS_TRANSITION` |
+| Other `version` | `409 STALE_VERSION` |
+| Token unknown, used, revoked, replaced or expired | `410 INVITATION_INVALID`, the same answer for all |
+| Accept for an existing account without a session / with another account's session | `401 UNAUTHENTICATED` / `403 FORBIDDEN` |
+| Suspended tenant, also on accept | `403 TENANT_SUSPENDED` |
+| 50 invitations per inviter and hour, 200 per tenant and day (resends count); 20 accept attempts per client address in 15 minutes (failed previews count) | `429 RATE_LIMITED` with `Retry-After` |
+
+Effects: a role change applies on the user's next request (nothing is cached). Disabling ends the user's sessions in this tenant only. A user who gets TO or TA without MFA, by role change, enable or invitation, gets `403 MFA_ENROLLMENT_REQUIRED` until they enroll. Every ACTIVE Owner is told by email when a TO or TA role is added or removed (FR-IAM-03).
+
+### 5.3 Audit actions
+
+`iam.invitation.created`, `.email_sent`, `.resent`, `.revoked`, `.accepted`; `iam.membership.created`, `.disabled` (with `reason` and the number of sessions ended), `.enabled`; `iam.role_assignment.created`, `.removed`; `tenancy.security_settings.updated`; `iam.notification.email_sent`. Refused and rate-limited accept attempts are security events (`iam.invitation.accept`, `iam.invitation.send`).
+
+### 5.4 Tests
+
+`test/users.integration.test.ts` (29, real PostgreSQL and worker through HTTP), `test/mail.test.ts` and `test/config.test.ts` (texts, SMTP, TLS rules), `test/jobs.integration.test.ts` (effect jobs), route set and `401` in `test/routes.test.ts`. The permission matrix runs all 10 actions for the 9 tenant roles and a member without a role.
+
+## 6. Decisions
 
 All approved by the PO on 2026-12-22 (API-05 with the EN names for the EN locale).
 
@@ -347,10 +400,23 @@ P0.5b decisions, approved by the PO on 2026-12-24 ([P0.5b report](phase-reports/
 | API-11 | Denied commands (`404`) are recorded as `authz.target_not_found` like denied reads (API-02) |
 | API-12 | Changing `buMandatory` needs `tenant.settings.manage` in addition to `tenant.org.manage` (05 lists the BU-mandatory flag under settings) |
 
-## 6. Change log
+P0.5c decisions, for PO approval ([P0.5c report](phase-reports/P0.5c-report.md)):
+
+| ID | Item |
+|---|---|
+| API-13 | The link carries the token in the URL fragment, which browsers never send to a server; the page removes it from the address bar and sends it only in a POST body |
+| API-14 | Preview tells the token holder whether the address already has an account, because the screen needs it. Nobody without a valid token learns this |
+| API-15 | An existing account accepts only while signed in as that address. The link alone never gives access to an existing account |
+| API-16 | Failed previews and accept attempts share the approved limit of 20 per address in 15 minutes. Invitation limits are counted after the permission check, so users without the permission cannot use up the tenant's allowance; a replayed create also counts |
+| API-17 | `LAST_OWNER` is checked before the owner rule: an Administrator who tries to remove the only Owner gets `LAST_OWNER`, otherwise `FORBIDDEN` |
+| API-18 | Disabling needs a reason (≤ 200 characters), kept in the audit trail |
+| API-19 | A disabled user is enabled again with their previous roles; inviting them answers `already_member` |
+
+## 7. Change log
 
 | Version | Date | Summary |
 |---|---|---|
+| 0.3 | 2026-12-24 | P0.5c slice, written with the code: users, roles, invitations, tenant security, accept flow (§5); decisions API-13…API-19 |
 | 0.2 | 2026-12-22 | P0.5b slice, written with the code (strategy §8.7): organization management endpoints, lists, bodies, rules and errors, authorization order, audit actions (§4); decisions API-06…API-12. `IDEMPOTENCY_KEY_REUSED` added |
 | 0.1.1 | 2026-12-22 | P0.5a implemented: ordering of `assignments`, permission codes and units made explicit; denied-read target types and the malformed-id case stated |
 | 0.1 | 2026-12-22 | First version (PO decision Q-02): conventions as built in P0.3–P0.4, authorization conventions, proposed conventions for later slices, the as-built endpoint index, and the P0.5a slice (`/me/permissions`, `/roles`, organization-unit reads). Decisions API-01…API-05, approved by the PO the same day |

@@ -3,8 +3,8 @@
 | Field | Value |
 |---|---|
 | Document | Database Design: conventions, tenant isolation, roles, migrations, and the physical model per slice |
-| Version | 0.5 (P0.2 and P0.3 slices **approved** by the PO on 2026-12-18; P0.4 slice **approved** on 2026-12-22, [strategy §8.5](delivery-phase-strategy.md) Q-01; P0.5a slice **approved** on 2026-12-22 with decisions DB-14…DB-19, [strategy §8.6](delivery-phase-strategy.md); P0.5b slice **approved** on 2026-12-24 with decisions DB-20…DB-27, [strategy §8.10](delivery-phase-strategy.md)) |
-| Date | 2026-12-22 |
+| Version | 0.6 (P0.5c slice **awaiting PO approval** with the [P0.5c report](phase-reports/P0.5c-report.md), decisions DB-28…DB-36. P0.2 and P0.3 slices **approved** by the PO on 2026-12-18; P0.4 slice **approved** on 2026-12-22, [strategy §8.5](delivery-phase-strategy.md) Q-01; P0.5a slice **approved** on 2026-12-22 with decisions DB-14…DB-19, [strategy §8.6](delivery-phase-strategy.md); P0.5b slice **approved** on 2026-12-24 with decisions DB-20…DB-27, [strategy §8.10](delivery-phase-strategy.md)) |
+| Date | 2026-12-24 |
 | Scope of this version | P0.2 slice: database roles, migration mechanism, tenant context, RLS, tenant registry, idempotency store (§5.1–5.2). P0.3 slice: audit records (§5.4), background-job schema (§5.5), data classification catalog and audit allow-lists (§10). P0.4 slice: identity context (§4.4), identities, memberships and sessions (§5.6), MFA factors and recovery codes (§5.7), rate limits (§5.8), the security audit trail and trusted client IP (§5.9). P0.5a slice (proposed): organization units (§5.10), role assignments and the backfill of `privileged` (§5.11), migration 0006, entity policies (§10.4), decisions DB-14…DB-19 and the decided DB-02/DB-10 (§11). Later slices are added as their phases are authorized |
 | Baseline | [08 System Architecture](08-system-architecture.md) §4.1, §5, §6.1, §9.1, §13.3 · [ADR-002](architecture-decisions/ADR-002-multi-tenant-isolation.md) · [ADR-003](architecture-decisions/ADR-003-data-access-and-authorization.md) · [ADR-009](architecture-decisions/ADR-009-backend-framework-and-data-access.md) · [ADR-011](architecture-decisions/ADR-011-decimal-arithmetic-and-time.md) |
 | Implementation | `apps/api/migrations/`, `apps/api/src/db/`, `apps/api/src/tenancy/`, `apps/api/src/kernel/`, `apps/api/src/audit/`, `apps/api/src/jobs/`, `apps/api/src/iam/` |
@@ -17,7 +17,7 @@ This document fixes how STOCKWISE stores data so that tenant isolation is enforc
 
 **In this version:** conventions; the tenant-owned table pattern; roles and grants; migrations; tenant context and RLS; three application tables (`tenancy.tenants`, `kernel.idempotency_records`, `audit.audit_events`); the Graphile Worker job schema; the classification catalog.
 
-**Since then:** identities, sessions and memberships (P0.4, §5.6–5.9); organization units and role assignments (P0.5a, §5.10–5.11).
+**Since then:** identities, sessions and memberships (P0.4, §5.6–5.9); organization units and role assignments (P0.5a, §5.10–5.11); organization management (P0.5b, §5.12); invitations, user administration and email jobs (P0.5c, §5.13).
 
 **Not in this version** (added by their phases): Tax Business Locations, company settings, invitations, platform tables, support sessions and the audit read path (P0.5b–i); master data, ledger, documents (P1–P3); reporting views (P4). §9 lists the planned schemas.
 
@@ -96,9 +96,11 @@ Before a tenant is selected, a signed-in user must be able to list **their own**
 | Where it applies | The `memberships_select` policy (§5.6): with a tenant context set, a membership row is visible only in its tenant; without one, only the identity's own rows. From P0.5a also `role_assignments_select` (§5.11): without a tenant context, only assignments of the identity's own memberships. Inserts and updates always need a tenant context |
 | Fail closed | No tenant and no identity context → 42501, never rows (tested: "membership RLS: no context fails closed…") |
 
+**Invitation context (P0.5c).** Somebody who opens an invitation link has no session and no known tenant. `withInvitationTransaction(db, digest, fn)` (`apps/api/src/db/invitation-context.ts`) sets `app.invitation_digest`, transaction-local, to the SHA-256 digest of the presented token. `iam.current_invitation_digest()` raises 42501 when it is missing. It opens exactly one row of `iam.invitations` for reading (§5.13) and nothing else. The service then continues in a normal tenant transaction of that invitation's tenant (context source `invitation-token`).
+
 <a id="5-physical-model-p02-slice"></a>
 
-## 5. Physical model (P0.2–P0.5b slices)
+## 5. Physical model (P0.2–P0.5c slices)
 
 ### 5.1 `tenancy.tenants` — tenant registry (global)
 
@@ -272,9 +274,11 @@ Grants: `app_runtime` SELECT, INSERT, and UPDATE of `password_hash`, `password_c
 | `id` uuid | PK `(tenant_id, id)` |
 | `identity_id` uuid | FK to `iam.identities`; unique per tenant |
 | `status` | `ACTIVE` / `DISABLED`. Checked on every tenant-scoped request (IAM-05) |
-| `privileged` boolean | **Interim marker** for Tenant Owner / Tenant Administrator until roles exist (P0.5). Any ACTIVE privileged membership makes MFA mandatory for the identity (IAM-06) |
+| `version` integer | Optimistic concurrency for role and status changes (P0.5c) |
 
-RLS enabled + forced. `memberships_select`: tenant context → `tenant_id = kernel.current_tenant_id()`; otherwise `identity_id = iam.current_identity_id()` (§4.4). `memberships_insert` / `memberships_update`: tenant context only. Grants: SELECT, INSERT, UPDATE of `status`, `privileged`, `updated_at`.
+The interim column `privileged` (P0.4) was replaced by role assignments in P0.5a and **dropped in 0008** (DB-18).
+
+RLS enabled + forced. `memberships_select`: tenant context → `tenant_id = kernel.current_tenant_id()`; otherwise `identity_id = iam.current_identity_id()` (§4.4). `memberships_insert` / `memberships_update`: tenant context only. Grants: SELECT, INSERT, UPDATE of `status`, `version`, `updated_at`.
 
 `iam.sessions`
 
@@ -288,7 +292,7 @@ RLS enabled + forced. `memberships_select`: tenant context → `tenant_id = kern
 | `mfa_verified_at` | Last second-factor verification |
 | `active_tenant_id` | FK to tenants. A selector re-verified on every request (§4.2) |
 | `ip` inet, `user_agent` text ≤ 512 | At creation |
-| `rotated_at`, `revoked_at`, `revoked_reason` | `revoked_reason` is a code: `sign_out` (also used when a new sign-in replaces the browser's session), `refresh_reuse`, `mfa_enrolled`, `password_changed`. A revoked row is never valid again |
+| `rotated_at`, `revoked_at`, `revoked_reason` | `revoked_reason` is a code: `sign_out` (also used when a new sign-in replaces the browser's session), `refresh_reuse`, `mfa_enrolled`, `password_changed`, `membership_disabled` (P0.5c). A revoked row is never valid again |
 
 Grants: SELECT, INSERT, UPDATE of the token, expiry, state, tenant, rotation and revocation columns. No DELETE: sessions are revoked, not removed (a cleanup job belongs to P4.5, DB-11).
 
@@ -418,7 +422,7 @@ RLS: enabled and forced.
 - `role_assignments_select`: with a tenant context, `tenant_id = kernel.current_tenant_id()`. Otherwise (identity context, §4.4) the row is visible only if its membership belongs to `iam.current_identity_id()`, checked by `iam.is_own_membership(tenant_id, membership_id)`: `exists` on `iam.memberships`, itself under its own policy. This is what the MFA requirement needs before a tenant is selected. The check is a PL/pgSQL function on purpose. Written inline, the planner pre-evaluates `iam.current_identity_id()` while estimating the subquery and raises in tenant context, even though the CASE never reaches that branch (found by the P0.5a integration tests).
 - `role_assignments_insert`: tenant context only, as T-5.
 
-Grants in P0.5a: `app_runtime` SELECT, INSERT. DELETE is added with the role-administration commands in P0.5c.
+Grants: `app_runtime` SELECT, INSERT (P0.5a); DELETE inside the tenant context, with its own policy (P0.5c, 0008). An assignment is replaced, never updated; its history is in the audit trail.
 
 **How the application reads it.** On each tenant-scoped request the policy engine loads the caller's assignments for the verified membership in one indexed query, inside the tenant transaction. Nothing is cached across requests, so a change applies on the next request (FR-IAM-03). `scopeFilter(actor, permission)` returns the tenant-wide flag or the sets of company, branch and warehouse ids where the permission is held. Queries apply them as `company_id = any(…) or branch_id = any(…) or warehouse_id = any(…)` (08 §12.4). The role → permission map is code, generated from 05 §4 and tested against it (FR-IAM-04, AZ-06); it is not a table.
 
@@ -494,6 +498,48 @@ A company gets its numbering row and the 22 default prefixes in the transaction 
 
 **Verification (P0.5b, done; [report](phase-reports/P0.5b-report.md)):** conformance covers the three new tables; FORCE on again on `tenancy.companies` after 0007; existing companies get the 22 defaults; the trigger blocks a currency change after `first_posted_at`; the runtime cannot set `first_posted_at`. The service rules are tested through HTTP (`test/org-management.integration.test.ts`).
 
+### 5.13 Users, invitations and tenant security (P0.5c)
+
+Requirement: FR-IAM-01/02/03/05/06, FR-NOTIF-01, PD-05. Values: [P0.5 plan §4](phase-reports/P0.5-plan.md). Migration `0008_users_and_invitations`. Code: `apps/api/src/iam/invitations.ts`, `members.ts`, `tenant-security.ts`, `notification-job.ts`.
+
+`iam.invitations` (tenant-owned, §3 pattern)
+
+| Column | Notes |
+|---|---|
+| `email` | Lower case, trimmed, ≤ 254. RESTRICTED in audit (masked) |
+| `message` | Optional note from the inviter, ≤ 500. Not in audit |
+| `status` | `INVITED`, `ACCEPTED`, `REVOKED`. **Expired is derived** from `expires_at`, not stored (DB-29) |
+| `token_digest` bytea(32), unique, nullable | SHA-256 of the token. Null until the email is sent, and again after resend, revoke and acceptance |
+| `expires_at` | 7 days after creation or the last resend |
+| `send_no`, `last_sent_at` | Only the job with the current `send_no` may send |
+| `invited_by`, `accepted_by`, `accepted_at` | FK to identities; both acceptance columns are set exactly when `ACCEPTED` |
+| `version`, `created_at`, `updated_at` | |
+
+`invitations_one_open`: one `INVITED` row per tenant and address.
+
+`iam.invitation_roles`: the requested roles, with the same scope shape, role/scope and composite-FK rules as `iam.role_assignments`. Rows are never changed: other roles need a new invitation (DB-34).
+
+`tenancy.tenant_security_settings`: one row per tenant, created on first use. `mfa_required_all` (default false), `version`.
+
+**RLS.** All three tables: enabled and forced, tenant policies as in §3. Two reads work without a tenant context:
+
+- `invitations_select`: only the row whose `token_digest` equals the invitation context (§4.4).
+- `tenant_security_settings_select`: only tenants in which the identity has an ACTIVE membership (`iam.is_own_tenant()`), so that sign-in can apply MFA enforcement before a tenant is chosen.
+
+Grants: SELECT and INSERT on the three tables; UPDATE of the status, token, expiry, send and acceptance columns of invitations (never `email` or `invited_by`) and of the two settings columns. No DELETE, no UPDATE on `invitation_roles`.
+
+**Token life cycle (DB-28).** Creating or resending only queues `notification.send` with the invitation id and `send_no`. The worker then runs three steps:
+
+1. In a tenant transaction: check that the invitation is still open, generate a 256-bit token, store its digest, commit.
+2. With no transaction open (PC-08): send the email with `<APP_BASE_URL>/invitation#<token>`.
+3. In a second transaction: set `last_sent_at` and write the audit record.
+
+The token therefore exists only in the worker's memory and in the email. A failed delivery is retried up to 10 times over about 3.5 hours, each time with a new token that voids the previous one (at-least-once delivery, DB-30).
+
+**Concurrency (DB-31).** Role, disable and enable commands lock the tenant's `tenant_security_settings` row first and then read the caller's own roles again. Two Owners who remove each other at the same moment therefore leave one Owner. Acceptance checks the token again on the locked invitation row, so it works once.
+
+**Verification:** `test/users.integration.test.ts` (29 tests through HTTP, the real worker and an in-memory mail transport). It includes a scan of every table, the logs and the responses for the token.
+
 ## 6. Roles and privileges
 
 ### 6.1 Roles
@@ -541,6 +587,7 @@ Migrations so far:
 | `0005_iam_authentication` | Schema `iam`; `iam.current_identity_id()`; identities, memberships (RLS), sessions, rotated refresh tokens, TOTP factors, recovery codes, rate limits; `audit.security_events` with append-only triggers; `audit.reject_mutation()` message names the table (P0.4) |
 | `0006_rbac_and_organization_units` (P0.5a) | `tenancy.companies`, `branches`, `business_units`, `warehouses`; `iam.role_assignments`; backfill of `privileged` memberships to TO; runtime UPDATE on `privileged` revoked (§5.10–5.11) |
 | `0007_organization_management` (P0.5b) | Company settings and identity columns, base-currency trigger; `tenancy.tax_business_locations`; branch time zone and tax location link; `version` on managed tables; `tenancy.numbering_settings`, `tenancy.document_prefixes` with defaults for existing companies; column-limited UPDATE grants (§5.12) |
+| `0008_users_and_invitations` (P0.5c) | Drops `iam.memberships.privileged`; `version` on memberships; `iam.invitations`, `iam.invitation_roles`, `tenancy.tenant_security_settings`; `iam.current_invitation_digest()`, `iam.is_own_tenant()`; DELETE on `iam.role_assignments` (§5.13) |
 
 ## 8. Verification
 
@@ -595,7 +642,7 @@ P0.4 mutation checks: CSRF hook removed → 1 failure; revoked sessions accepted
 
 | Schema | Module | Arrives with |
 |---|---|---|
-| `iam` (extended) | Invitations, password reset, MFA reset paths T and P, platform role assignments, ownership transfers (role assignments: §5.11, P0.5a) | P0.5c–P0.5h |
+| `iam` (extended) | Password reset, MFA reset paths T and P, platform role assignments, ownership transfers (role assignments: §5.11, P0.5a; invitations: §5.13, P0.5c) | P0.5d–P0.5h |
 | `tenancy` (extended) | Tax Business Locations, company settings, numbering (P0.5b), support sessions (P0.5g), period lock (P1.4). Organization units: §5.10, P0.5a | P0.5b, P0.5g, P1.4 |
 | `audit` (extended) | Platform-level audit for platform actions (tenant provisioning, support grants); monthly partitioning and retention purge | Organization / support access phases; DB-05 |
 | `mdm`, `inventory`, `valuation`, `procurement`, `sales`, `finance`, `tax`, `approvals`, `notifications`, `reporting` | Business modules (08 §4.1) | P1–P4 |
@@ -640,6 +687,10 @@ Approved policy: strategy §2.4 (PO data-protection rules 1–10). Code: `apps/a
 | `tenancy.branch` (P0.5b additions) | `timezone_override`, `tax_location_id`: INTERNAL | `reason` (`company_deactivated`, `company_reactivated`): INTERNAL |
 | `tenancy.tax_business_location` (P0.5b) | `company_id`, `code`, `name`, `nitku`, `status`, `is_head_office`, `address`: INTERNAL | `reason`: INTERNAL |
 | `tenancy.numbering_settings` (P0.5b) | `branch_segment` and one field `prefix_<document type>` per SD-04 type: INTERNAL | — |
+| `iam.membership` (P0.5c) | `identity_id`, `status`: INTERNAL | `reason`, `sessions_revoked`: INTERNAL |
+| `iam.invitation` (P0.5c) | `email`: RESTRICTED, masked. `status`, `requested_roles`, `expires_at`: INTERNAL. The token, its digest and the personal message are never passed to the writer | `reason`, `send_no`: INTERNAL |
+| `tenancy.security_settings` (P0.5c) | `second_factor_for_all`: INTERNAL | — |
+| `iam.notification` (P0.5c) | — | `kind`, `recipient_membership_id`: INTERNAL |
 
 Later modules add their policies (for example cost fields as CONFIDENTIAL; the NPWP or NIK of an individual and bank accounts as RESTRICTED) in the phase that introduces the entity. A company NPWP is INTERNAL (FR-ORG-03).
 
@@ -677,12 +728,22 @@ pino censors credential-named keys at the top level and one level down, `Authori
 | DB-25 | **P0.5b, approved 2026-12-24.** Deactivating a company also deactivates its last active branch (otherwise "≥ 1 active branch" would block every company deactivation) and, when it has an NPWP, its head-office tax location (which cannot be deactivated alone while the NPWP is set, and the NPWP cannot be removed while a location uses it). Reactivating the company brings both back. Each is audited on the unit with `reason` |
 | DB-27 | **P0.5b, approved 2026-12-24.** Per-company locking for structural changes (§5.12 Concurrency) instead of SERIALIZABLE transactions: no retry loop is needed, and only commands on the same company wait for each other |
 | DB-26 | **P0.5b, approved 2026-12-24.** PRD §4.3 and §12.6 make a head-office Tax Business Location mandatory for a company with an NPWP. P0.5b **shows** the gap (`taxSetup.headOfficeLocationMissing` in the settings read and a notice on the settings screen) instead of blocking the NPWP save, because the location's NITKU must start with the NPWP, so the NPWP has to be saved first. Once a head-office location exists it cannot be deactivated while the NPWP is set. Tax documents (P3) will refuse a company without one. Alternative: one command that saves the NPWP and the head-office location together |
+| DB-28 | **P0.5c, for approval.** The worker creates the invitation token when it sends the email; only the digest is stored. So the token is never in a request, a response, the job payload, a log or an audit record |
+| DB-29 | **P0.5c, for approval.** `EXPIRED` is derived from `expires_at`, so no job has to close invitations. Inviting an address again after expiry closes the old invitation (audited with `replaced_after_expiry`) |
+| DB-30 | **P0.5c, for approval.** Email is delivered at least once, with 10 attempts over about 3.5 hours. If the worker stops between sending and recording, the invitee can get a second email, and only the newest link works. After the last attempt the invitation shows "email not sent yet" and can be resent |
+| DB-31 | **P0.5c, for approval.** One lock per tenant for role and membership commands (§5.13) instead of SERIALIZABLE |
+| DB-32 | **P0.5c, for approval.** The invitation context (§4.4) reads one row by token digest under RLS, instead of a SECURITY DEFINER function or a global token table |
+| DB-33 | **P0.5c, for approval.** Tenant MFA enforcement acts on the identity's sign-in: somebody who belongs to two tenants needs MFA as soon as one of them requires it |
+| DB-34 | **P0.5c, for approval.** An invitation's roles cannot be edited: revoke and invite again |
+| DB-35 | **P0.5c, for approval.** `PROVISIONED → ACTIVE` when the first Owner accepts (FR-ORG-01) stays in P0.5e with tenant provisioning |
+| DB-36 | **P0.5c, for approval.** A role granted to a signed-in user without MFA (TO, TA) moves all their sessions to enrollment at once, instead of waiting for the next sign-in (c-8). The approved "next sign-in" rule applies to the tenant-wide switch only |
 | DB-08 | Completed jobs are deleted by Graphile Worker; permanently failed jobs remain in `graphile_worker._private_jobs` until cleaned. A cleanup schedule (Graphile `cleanup` tasks) and an operator view belong to P4.5 operations |
 
 ## 12. Change log
 
 | Version | Date | Summary |
 |---|---|---|
+| 0.6 | 2026-12-24 | P0.5c slice, written with the code: invitations, tenant security settings, invitation context (§4.4), `privileged` dropped, token life cycle and locking (§5.13), migration 0008, entity policies (§10.4), decisions DB-28…DB-36 |
 | 0.5 | 2026-12-22 | P0.5b slice, written with the code (strategy §8.7): company settings and identity, Tax Business Locations, branch time zone and tax location link, row versions, numbering (§5.12), migration 0007, entity policies (§10.4), concurrency rule, decisions DB-20…DB-27 |
 | 0.4.1 | 2026-12-22 | P0.5a implemented: §5.11 identity branch moved into `iam.is_own_membership()` (planner pre-evaluation, see §5.11); backfill audit change format matches the writer; P0.5a verification recorded |
 | 0.4 | 2026-12-22 | P0.4 slice approved (Q-01). P0.5a slice proposed: organization units (§5.10), `iam.role_assignments` and the backfill of `privileged` to TO (§5.11, Q-06), identity-context policy (§4.4), migration 0006 (§7), entity policies (§10.4), planned extensions (§9). DB-02 and DB-10 decided (Q-11); DB-09 updated; decisions DB-14…DB-19 for the PO. Approved 2026-12-22 with those decisions (DB-19: audit records with actor `system:migration`) |
