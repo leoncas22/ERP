@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { api, ApiError, SIGNED_OUT_EVENT } from './client';
+import { api, ApiError, SESSION_STATE_EVENT, SIGNED_OUT_EVENT } from './client';
 
 type Call = { url: string; init: RequestInit };
 
@@ -32,6 +32,20 @@ describe('API client', () => {
       expect(Object.keys(h(c)).some((k) => /authorization|cookie/i.test(k))).toBe(false);
       expect(c.init.cache).toBe('no-store');
     }
+  });
+
+  it('announces that the session needs an MFA step now (role granted mid-session)', async () => {
+    const events: string[] = [];
+    vi.stubGlobal('dispatchEvent', (e: Event) => events.push(e.type));
+    mockFetch((url) =>
+      json(403, {
+        error: { code: url.endsWith('/users') ? 'MFA_ENROLLMENT_REQUIRED' : 'FORBIDDEN' },
+      }),
+    );
+    await expect(api('GET', '/api/v1/tenant')).rejects.toBeInstanceOf(ApiError);
+    expect(events).toEqual([]);
+    await expect(api('GET', '/api/v1/users')).rejects.toBeInstanceOf(ApiError);
+    expect(events).toEqual([SESSION_STATE_EVENT]);
   });
 
   it('PATCH is state-changing too, and per-request headers survive the refresh retry', async () => {

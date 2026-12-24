@@ -6,6 +6,7 @@ import { SecurityPage } from './auth/Security';
 import { ManagePage } from './org/ManagePage';
 import { holds, type PermissionSummary } from './org/manage';
 import { OrganizationPage } from './org/OrganizationPage';
+import { UsersPage } from './users/UsersPage';
 import { DEFAULT_COMPANY_CONTEXT, formatNumber, formatTime } from './i18n/format';
 import { isLanguage, type Language, LANGUAGES, rememberLanguage } from './i18n';
 import {
@@ -45,11 +46,17 @@ async function loadSnapshot(): Promise<Snapshot> {
   };
 }
 
-export type Page = 'status' | 'organization' | 'setup' | 'security';
-const PAGES: readonly Page[] = ['status', 'organization', 'setup', 'security'];
+export type Page = 'status' | 'organization' | 'security' | 'users' | 'setup';
+const PAGES: readonly Page[] = ['status', 'organization', 'security'];
+/** Pages of the Administration group, with the permission that shows them. */
+const ADMIN_PAGES = [
+  { page: 'users', permission: 'tenant.user.role_assign' },
+  { page: 'setup', permission: 'tenant.org.manage' },
+] as const;
 const PAGE_LABEL = {
   status: 'nav.systemStatus',
   organization: 'nav.organization',
+  users: 'nav.users',
   setup: 'nav.setup',
   security: 'nav.security',
 } as const;
@@ -97,8 +104,30 @@ export function App(props: AppProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const drawerId = useId();
   const perms = usePermissions(session.activeTenant?.tenantId);
-  const canManage = holds(perms, 'tenant.org.manage');
-  const pages = PAGES.filter((p) => p !== 'setup' || canManage);
+  const adminPages = ADMIN_PAGES.filter((a) => holds(perms, a.permission)).map((a) => a.page);
+  // A page the caller may not open (any more) shows the read-only Organization page instead.
+  const page: Page =
+    PAGES.includes(props.page) || adminPages.some((p) => p === props.page)
+      ? props.page
+      : 'organization';
+  const navLink = (p: Page) => (
+    <li key={p}>
+      <a
+        href="#main"
+        aria-current={page === p ? 'page' : undefined}
+        data-testid={`nav-${p}`}
+        className={`block rounded px-3 py-2 text-sm ${
+          page === p ? 'bg-white font-semibold text-black' : 'text-white hover:bg-white/10'
+        }`}
+        onClick={() => {
+          props.onPage(p);
+          setMenuOpen(false);
+        }}
+      >
+        {t(PAGE_LABEL[p])}
+      </a>
+    </li>
+  );
 
   const refresh = useCallback(async () => {
     setSnapshot(CHECKING);
@@ -175,28 +204,20 @@ export function App(props: AppProps) {
           <Brand />
         </div>
         <nav className="flex-1 overflow-y-auto px-3 py-2" aria-label={t('app.mainNavigation')}>
-          <ul className="space-y-1">
-            {pages.map((p) => (
-              <li key={p}>
-                <a
-                  href="#main"
-                  aria-current={props.page === p ? 'page' : undefined}
-                  data-testid={`nav-${p}`}
-                  className={`block rounded px-3 py-2 text-sm ${
-                    props.page === p
-                      ? 'bg-white font-semibold text-black'
-                      : 'text-white hover:bg-white/10'
-                  }`}
-                  onClick={() => {
-                    props.onPage(p);
-                    setMenuOpen(false);
-                  }}
-                >
-                  {t(PAGE_LABEL[p])}
-                </a>
-              </li>
-            ))}
-          </ul>
+          <ul className="space-y-1">{PAGES.map(navLink)}</ul>
+          {adminPages.length > 0 && (
+            <div data-testid="nav-administration">
+              <p
+                id={`${drawerId}-admin`}
+                className="mt-6 px-3 text-xs font-medium uppercase tracking-wider text-white/50"
+              >
+                {t('nav.administration')}
+              </p>
+              <ul className="mt-2 space-y-1" aria-labelledby={`${drawerId}-admin`}>
+                {adminPages.map(navLink)}
+              </ul>
+            </div>
+          )}
           <p className="mt-6 px-3 text-xs font-medium uppercase tracking-wider text-white/50">
             {t('app.laterPhases')}
           </p>
@@ -240,16 +261,22 @@ export function App(props: AppProps) {
         </div>
 
         <main id="main" className="flex-1 px-4 py-6 md:px-10 md:py-10" tabIndex={-1}>
-          {props.page === 'security' ? (
+          {page === 'security' ? (
             <SecurityPage
               session={session}
               onEnroll={props.onEnroll}
               onCodes={props.onCodes}
               onChanged={props.onSessionChanged}
             />
-          ) : props.page === 'organization' || (props.page === 'setup' && !canManage) ? (
+          ) : page === 'organization' ? (
             <OrganizationPage session={session} />
-          ) : props.page === 'setup' ? (
+          ) : page === 'users' ? (
+            <UsersPage
+              key={session.activeTenant?.tenantId}
+              session={session}
+              isOwner={holds(perms, 'tenant.owner.manage')}
+            />
+          ) : page === 'setup' ? (
             <ManagePage session={session} canNumbering={holds(perms, 'tenant.numbering.manage')} />
           ) : (
             <div className="mx-auto max-w-4xl">

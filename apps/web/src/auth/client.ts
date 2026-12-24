@@ -55,6 +55,13 @@ export function setApiLanguage(lang: string): void {
 /** Dispatched on `window` when the session could not be renewed (expired or revoked). */
 export const SIGNED_OUT_EVENT = 'stockwise:signed-out';
 
+/**
+ * Dispatched when the API answers that the session now needs an MFA step, e.g. after the user
+ * became an Administrator: the gate reloads the session and shows that step.
+ */
+export const SESSION_STATE_EVENT = 'stockwise:session-state';
+const STATE_CODES = new Set(['MFA_REQUIRED', 'MFA_ENROLLMENT_REQUIRED']);
+
 let refreshing: Promise<boolean> | null = null;
 
 async function refreshOnce(): Promise<boolean> {
@@ -120,7 +127,7 @@ async function toError(res: Response): Promise<ApiError> {
  * carries per-request headers such as `Idempotency-Key` (API-03).
  */
 export async function api<T = unknown>(
-  method: 'GET' | 'POST' | 'PATCH',
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH',
   path: string,
   body?: unknown,
   headers: Record<string, string> = {},
@@ -142,7 +149,11 @@ export async function api<T = unknown>(
   } catch {
     throw new ApiError(0, 'NETWORK', 'Network error');
   }
-  if (!res.ok) throw await toError(res);
+  if (!res.ok) {
+    const error = await toError(res);
+    if (STATE_CODES.has(error.code)) globalThis.dispatchEvent?.(new Event(SESSION_STATE_EVENT));
+    throw error;
+  }
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
 }

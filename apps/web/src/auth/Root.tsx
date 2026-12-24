@@ -2,8 +2,20 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { App, LanguageSwitch, type Page } from '../App';
 import { isLanguage, rememberLanguage } from '../i18n';
-import { api, loadSession, SIGNED_OUT_EVENT, setApiLanguage, type SessionInfo } from './client';
+import { takeInvitationToken } from '../users/users';
+import {
+  api,
+  loadSession,
+  SESSION_STATE_EVENT,
+  setApiLanguage,
+  SIGNED_OUT_EVENT,
+  type SessionInfo,
+} from './client';
+import { AcceptInvitation } from './Invitation';
 import { AuthFrame, Enroll, MfaChallenge, RecoveryCodes, SignIn, TenantPicker } from './screens';
+
+// Read once when the page loads, before anything renders; never written anywhere.
+const openedInvitation = takeInvitationToken(window.location, window.history);
 
 /**
  * Authentication gate. The server-side session decides what is shown:
@@ -19,6 +31,7 @@ export function Root() {
   const [codes, setCodes] = useState<string[] | null>(null);
   const [view, setView] = useState<'shell' | 'enroll' | 'switch'>('shell');
   const [page, setPage] = useState<Page>('status');
+  const [invitation, setInvitation] = useState(openedInvitation);
   // Identity whose saved language has been applied; reset on sign-out.
   const languageAppliedFor = useRef<string | null>(null);
   // react-i18next hands out a new `i18n` reference when the language changes; reading it through
@@ -78,6 +91,12 @@ export function Root() {
     return () => window.removeEventListener(SIGNED_OUT_EVENT, onSignedOut);
   }, []);
 
+  useEffect(() => {
+    const onState = () => void reload();
+    window.addEventListener(SESSION_STATE_EVENT, onState);
+    return () => window.removeEventListener(SESSION_STATE_EVENT, onState);
+  }, [reload]);
+
   const signOut = async () => {
     try {
       await api('POST', '/api/v1/auth/sign-out');
@@ -117,6 +136,24 @@ export function Root() {
             setView('shell');
           });
         }}
+      />
+    );
+  }
+  // Before the sign-in gate for new people; an existing user finishes signing in first.
+  if (invitation !== null && (!session || session.state === 'AUTHENTICATED')) {
+    return (
+      <AcceptInvitation
+        token={invitation}
+        session={session}
+        aside={aside}
+        onSignedIn={() => void reload()}
+        onAccepted={() => {
+          setPage('status');
+          setView('shell');
+          void reload().then(() => setInvitation(null));
+        }}
+        onSignOut={() => void signOut()}
+        onDismiss={() => setInvitation(null)}
       />
     );
   }

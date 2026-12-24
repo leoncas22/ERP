@@ -37,7 +37,7 @@ export function AuthFrame(props: {
   );
 }
 
-function useSubmit<T>(fn: () => Promise<T>, onDone: (v: T) => void) {
+export function useSubmit<T>(fn: () => Promise<T>, onDone: (v: T) => void) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const submit = async (e?: FormEvent) => {
@@ -55,9 +55,17 @@ function useSubmit<T>(fn: () => Promise<T>, onDone: (v: T) => void) {
   return { busy, error, submit };
 }
 
-export function SignIn(props: { onState: (s: SessionState) => void; aside: ReactNode }) {
+export function SignIn(props: {
+  onState: (s: SessionState) => void;
+  aside: ReactNode;
+  /** Set when an invitation asks an existing user to sign in. */
+  title?: string;
+  subtitle?: string;
+  email?: string;
+  footer?: ReactNode;
+}) {
   const { t } = useTranslation();
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(props.email ?? '');
   const [password, setPassword] = useState('');
   const { busy, error, submit } = useSubmit(
     () => api<{ state: SessionState }>('POST', '/api/v1/auth/sign-in', { email, password }),
@@ -65,8 +73,8 @@ export function SignIn(props: { onState: (s: SessionState) => void; aside: React
   );
   return (
     <AuthFrame
-      title={t('auth.signInTitle')}
-      subtitle={t('auth.signInSubtitle')}
+      title={props.title ?? t('auth.signInTitle')}
+      subtitle={props.subtitle ?? t('auth.signInSubtitle')}
       aside={props.aside}
     >
       <form className="space-y-4" onSubmit={(e) => void submit(e)} noValidate>
@@ -93,7 +101,7 @@ export function SignIn(props: { onState: (s: SessionState) => void; aside: React
           {busy ? t('auth.working') : t('auth.signIn')}
         </PrimaryButton>
       </form>
-      <p className="mt-6 text-xs text-black/60">{t('auth.noAccountHint')}</p>
+      {props.footer ?? <p className="mt-6 text-xs text-black/60">{t('auth.noAccountHint')}</p>}
     </AuthFrame>
   );
 }

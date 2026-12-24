@@ -45,7 +45,7 @@ export interface OrgUnits {
 }
 
 /** "CODE · Name" of the unit an assignment points at, or null for a tenant-wide one. */
-export function scopeUnit(a: Assignment, tree: OrgUnits): string | null {
+export function scopeUnit(a: Pick<Assignment, 'scope'>, tree: OrgUnits): string | null {
   const label = (u: Unit) => `${u.code} · ${u.name}`;
   const { scope } = a;
   if (scope.level === 'T') return null;
