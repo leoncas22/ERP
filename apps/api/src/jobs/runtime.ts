@@ -9,7 +9,14 @@ import type { Database } from '../db/schema.js';
 import { establishTenantContext, withTenantTransaction } from '../db/tenant-context.js';
 import { SERVICE_IDENTITIES, serviceActor } from '../kernel/identity.js';
 import { type Logger, sanitizeText } from '../kernel/logging.js';
-import { type JobDefinition, type JobInfo, SystemEnvelope, TenantEnvelope } from './define.js';
+import {
+  type EffectServices,
+  type JobDefinition,
+  type JobInfo,
+  SystemEnvelope,
+  TenantEnvelope,
+  type TenantJobContext,
+} from './define.js';
 
 /**
  * Worker-side execution (ADR-005, SY-04).
@@ -40,6 +47,8 @@ class JobFailure extends Error {
 export interface JobRuntimeDeps {
   db: Kysely<Database>;
   logger: Logger;
+  /** Needed only when the list contains jobs with external effects. */
+  effects?: EffectServices;
 }
 
 function info(helpers: JobHelpers): JobInfo {
@@ -68,9 +77,9 @@ function wrap(def: JobDefinition, deps: JobRuntimeDeps): Task {
     const ms = () => Math.round(performance.now() - started);
 
     const envelope =
-      def.scope === 'tenant'
-        ? TenantEnvelope.safeParse(payload)
-        : SystemEnvelope.safeParse(payload);
+      def.scope === 'system'
+        ? SystemEnvelope.safeParse(payload)
+        : TenantEnvelope.safeParse(payload);
     const data = envelope.success ? def.data.safeParse(envelope.data.data) : undefined;
     if (!envelope.success || !data?.success) {
       const issues = !envelope.success
@@ -89,12 +98,12 @@ function wrap(def: JobDefinition, deps: JobRuntimeDeps): Task {
     });
     log.info('job: started');
     try {
-      if (def.scope === 'tenant') {
+      if (def.scope !== 'system') {
         const tenantEnv = env as TenantEnvelope;
         const ctx = establishTenantContext(tenantEnv.tenantId, 'system-job');
-        await withTenantTransaction(deps.db, ctx, (tx) =>
-          def.run(
-            {
+        const inTenant = <T>(fn: (c: TenantJobContext) => Promise<T>) =>
+          withTenantTransaction(deps.db, ctx, (tx) =>
+            fn({
               tx,
               tenantId: tenantEnv.tenantId,
               ...(tenantEnv.companyId ? { companyId: tenantEnv.companyId } : {}),
@@ -102,10 +111,20 @@ function wrap(def: JobDefinition, deps: JobRuntimeDeps): Task {
               actor: serviceActor(SERVICE_IDENTITIES.jobRuntime, tenantEnv.initiatingActorId),
               logger: log,
               job,
-            },
-            data.data,
-          ),
-        );
+            }),
+          );
+        if (def.scope === 'tenant') {
+          await inTenant((c) => def.run(c, data.data));
+        } else {
+          if (!deps.effects) throw new Error('external effects are not configured');
+          const prepared: unknown = await inTenant((c) => def.prepare(c, data.data));
+          if (prepared === null) {
+            log.info('job: nothing to send');
+          } else {
+            await def.perform(deps.effects, prepared); // no transaction is open here (PC-08)
+            await inTenant((c) => def.complete(c, data.data, prepared));
+          }
+        }
       } else {
         await def.run(
           {

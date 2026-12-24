@@ -95,6 +95,7 @@ export const SECRET_VALUE_PATTERNS: readonly RegExp[] = [
   /\bAKIA[0-9A-Z]{16}\b/, // cloud access key id
   /\bgh[pousr]_[A-Za-z0-9]{20,}\b/, // forge token
   /\bsk_(?:live|test)_[A-Za-z0-9]{10,}\b/, // payment provider secret key
+  /\/invitation#[A-Za-z0-9_-]{16,}/, // invitation link (the fragment is the token)
 ];
 
 export function containsSecretPattern(value: string): boolean {

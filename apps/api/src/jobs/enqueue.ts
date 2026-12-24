@@ -6,6 +6,7 @@ import { CORRELATION_ID, isUuid } from '../kernel/identity.js';
 import type {
   SystemEnvelope,
   SystemJobDefinition,
+  TenantEffectJobDefinition,
   TenantEnvelope,
   TenantJobDefinition,
 } from './define.js';
@@ -77,7 +78,7 @@ async function addJob(
 
 export async function enqueueTenantJob<S extends z.ZodType, DB extends Database>(
   tx: Transaction<DB>,
-  job: TenantJobDefinition<S>,
+  job: TenantJobDefinition<S> | TenantEffectJobDefinition<S>,
   data: z.input<S>,
   opts: EnqueueOptions,
 ): Promise<{ jobId: string }> {

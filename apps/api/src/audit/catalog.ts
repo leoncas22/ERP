@@ -122,6 +122,40 @@ export const roleAssignmentAuditPolicy = defineAuditPolicy({
   metadata: { reason: { classification: 'INTERNAL' } },
 });
 
+/** Memberships (IAM-05). `reason` is the administrator's text for disabling a user. */
+export const membershipAuditPolicy = defineAuditPolicy({
+  entityType: 'iam.membership',
+  fields: { identity_id: I, status: I },
+  metadata: { reason: I, sessions_revoked: I },
+});
+
+/**
+ * Invitations (FR-IAM-01/02). The token, its digest, the link and the personal message are not
+ * listed, so they can never be recorded (AUD-06). The address is personal data: masked.
+ */
+export const invitationAuditPolicy = defineAuditPolicy({
+  entityType: 'iam.invitation',
+  fields: {
+    email: { classification: 'RESTRICTED', restricted: 'mask' },
+    status: I,
+    requested_roles: I,
+    expires_at: I,
+  },
+  metadata: { reason: I, send_no: I },
+});
+
+/** Tenant security settings (FR-IAM-06). The name avoids the credential word "mfa". */
+export const securitySettingsAuditPolicy = defineAuditPolicy({
+  entityType: 'tenancy.security_settings',
+  fields: { second_factor_for_all: I },
+});
+
+/** Dispatch of security notices that are not invitations (FR-IAM-03). */
+export const notificationAuditPolicy = defineAuditPolicy({
+  entityType: 'iam.notification',
+  metadata: { kind: I, recipient_membership_id: I },
+});
+
 export const AUDIT_POLICIES = [
   tenantAuditPolicy,
   jobAuditPolicy,
@@ -132,4 +166,8 @@ export const AUDIT_POLICIES = [
   taxLocationAuditPolicy,
   numberingAuditPolicy,
   roleAssignmentAuditPolicy,
+  membershipAuditPolicy,
+  invitationAuditPolicy,
+  securitySettingsAuditPolicy,
+  notificationAuditPolicy,
 ] as const;

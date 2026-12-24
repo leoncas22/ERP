@@ -33,6 +33,9 @@ export const VALIDATION_CODES = [
   'in_use',
   'head_office_tax_location',
   'npwp_mismatch',
+  // Users and invitations (P0.5c)
+  'already_member',
+  'already_invited',
 ] as const;
 export type ValidationCode = (typeof VALIDATION_CODES)[number];
 

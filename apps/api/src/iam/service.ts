@@ -27,6 +27,8 @@ import {
   verifyAgainstDummy,
   verifyPassword,
 } from './password.js';
+import { assertTenantWritable } from '../tenancy/management.js';
+import { consumeInvitation, findInvitation, type FoundInvitation } from './invitations.js';
 import { MFA_REQUIRED_ROLES } from './permissions.js';
 import type { RateLimitName } from './policy.js';
 import type { AttemptLimiter } from './rate-limit.js';
@@ -72,6 +74,21 @@ export interface AuthDeps {
 export interface SignInResult {
   state: SessionAuthState;
   tokens: SessionTokens;
+}
+
+/** What the accept screen may know: only the holder of the token (the mailbox) gets here. */
+export interface InvitationPreview {
+  tenantName: string;
+  email: string;
+  expiresAt: string;
+  /** Whether to sign in or to create an account. */
+  accountExists: boolean;
+}
+
+export interface NewAccount {
+  displayName: string;
+  password: string;
+  language: 'en' | 'id';
 }
 
 export interface Enrollment {
@@ -200,38 +217,221 @@ export class AuthService {
           .execute();
         rehashed = true;
       }
-      const enrolled = await this.hasActiveFactor(tx, identity.id);
-      const required = await this.mfaRequired(tx);
-      const state: SessionAuthState = enrolled
-        ? 'MFA_PENDING'
-        : required
-          ? 'MFA_ENROLLMENT_REQUIRED'
-          : 'AUTHENTICATED';
-      const created = await createSession(tx, {
-        identityId: identity.id,
-        state,
-        now,
-        ip: meta.ip,
-        userAgent: meta.userAgent,
-      });
-      let tokens = created.tokens;
-      let tenantId: string | null = null;
-      if (state === 'AUTHENTICATED') {
-        tenantId = await this.soleTenant(tx);
-        if (tenantId) {
-          const s = await this.sessionById(tx, created.sessionId);
-          tokens = await reissueTokens(tx, s, { activeTenantId: tenantId }, now);
-        }
-      }
-      await this.audit(tx, user(identity.id), meta, {
-        action,
-        outcome: 'success',
-        subjectId: identity.id,
-        tenantId,
-        metadata: { state: state.toLowerCase(), rehashed },
-      });
-      return { state, tokens };
+      return this.openSession(tx, identity.id, meta, now, { rehashed });
     });
+  }
+
+  /** Starts a session for an identity that has just proved itself (identity context). */
+  private async openSession(
+    tx: Transaction<Database>,
+    identityId: string,
+    meta: RequestMeta,
+    now: Date,
+    metadata: Record<string, unknown>,
+  ): Promise<SignInResult> {
+    const enrolled = await this.hasActiveFactor(tx, identityId);
+    const required = await this.mfaRequired(tx);
+    const state: SessionAuthState = enrolled
+      ? 'MFA_PENDING'
+      : required
+        ? 'MFA_ENROLLMENT_REQUIRED'
+        : 'AUTHENTICATED';
+    const created = await createSession(tx, {
+      identityId,
+      state,
+      now,
+      ip: meta.ip,
+      userAgent: meta.userAgent,
+    });
+    let tokens = created.tokens;
+    let tenantId: string | null = null;
+    if (state === 'AUTHENTICATED') {
+      tenantId = await this.soleTenant(tx);
+      if (tenantId) {
+        const s = await this.sessionById(tx, created.sessionId);
+        tokens = await reissueTokens(tx, s, { activeTenantId: tenantId }, now);
+      }
+    }
+    await this.audit(tx, user(identityId), meta, {
+      action: 'iam.session.sign_in',
+      outcome: 'success',
+      subjectId: identityId,
+      tenantId,
+      metadata: { state: state.toLowerCase(), ...metadata },
+    });
+    return { state, tokens };
+  }
+
+  // ---- invitations (FR-IAM-01/02) -------------------------------------------------------
+
+  /** Per inviter and per tenant (P0.5 plan §4). Call after the permission check. */
+  async countInvitation(session: ActiveSession, tenantId: string, meta: RequestMeta) {
+    for (const [name, parts] of [
+      ['inviteSender', [tenantId, session.identityId]],
+      ['inviteTenant', [tenantId]],
+    ] as const) {
+      const d = await this.limiter.take(name, ...parts);
+      if (!d.blocked) continue;
+      await this.audit(this.db, user(session.identityId), meta, {
+        action: 'iam.invitation.send',
+        outcome: 'failure',
+        subjectId: session.identityId,
+        tenantId,
+        metadata: { reason: 'rate_limited', limiter: name },
+      });
+      throw rateLimited(d.retryAfterMs);
+    }
+  }
+
+  private async invalidInvitation(meta: RequestMeta): Promise<never> {
+    await this.audit(this.db, anonymous, meta, {
+      action: 'iam.invitation.accept',
+      outcome: 'failure',
+      metadata: { reason: 'invalid_invitation' },
+    });
+    throw new AppError('INVITATION_INVALID');
+  }
+
+  private identityByEmail(email: string) {
+    return this.db
+      .selectFrom('iam.identities')
+      .select('id')
+      .where('email', '=', email)
+      .executeTakeFirst();
+  }
+
+  /** What the accept screen shows. A wrong token counts as an accept attempt. */
+  async previewInvitation(token: string, meta: RequestMeta): Promise<InvitationPreview> {
+    const ip = meta.ip ?? 'unknown';
+    await this.guard('inviteAccept', [ip], meta, null, 'iam.invitation.accept');
+    const inv = await findInvitation(this.db, token, this.now());
+    if (!inv) {
+      await this.limiter.fail('inviteAccept', ip);
+      return this.invalidInvitation(meta);
+    }
+    const tenant = await withTenantTransaction(this.db, this.invitedTenant(inv), (tx) =>
+      tx.selectFrom('tenancy.tenants').select('name').executeTakeFirstOrThrow(),
+    );
+    return {
+      tenantName: tenant.name,
+      email: inv.email,
+      expiresAt: inv.expiresAt.toISOString(),
+      accountExists: (await this.identityByEmail(inv.email)) !== undefined,
+    };
+  }
+
+  private invitedTenant(inv: FoundInvitation) {
+    return establishTenantContext(inv.tenantId, 'invitation-token');
+  }
+
+  /**
+   * Accepts an invitation. Someone without an account sets a name, a password and a language;
+   * the token proves the address. Someone with an account must be signed in to it, so one
+   * person keeps one login and one second factor across tenants (FR-IAM-02).
+   */
+  async acceptInvitation(
+    session: ActiveSession | null,
+    token: string,
+    account: NewAccount | undefined,
+    meta: RequestMeta,
+  ): Promise<SignInResult & { newIdentity: boolean }> {
+    const limited = await this.limiter.take('inviteAccept', meta.ip ?? 'unknown');
+    if (limited.blocked) {
+      await this.audit(this.db, anonymous, meta, {
+        action: 'iam.invitation.accept',
+        outcome: 'failure',
+        metadata: { reason: 'rate_limited', limiter: 'inviteAccept' },
+      });
+      throw rateLimited(limited.retryAfterMs);
+    }
+    const now = this.now();
+    const inv = await findInvitation(this.db, token, now);
+    if (!inv) return this.invalidInvitation(meta);
+    const existing = await this.identityByEmail(inv.email);
+
+    let identity: () => Promise<string>;
+    let newId: string | null = null;
+    const accept = (tx: Transaction<Database>) =>
+      consumeInvitation(tx, { invitationId: inv.id, token, now, ctx: meta, identity });
+    const inTenant = (fn: (tx: Transaction<Database>) => Promise<void>) =>
+      withTenantTransaction(this.db, this.invitedTenant(inv), async (tx) => {
+        await assertTenantWritable(tx);
+        await fn(tx);
+      }).catch((error: unknown) => {
+        const e = error as { code?: unknown; constraint?: unknown };
+        // Two invitations accepted at once: the account now exists, so the person signs in.
+        if (e.code === '23505' && e.constraint === 'identities_email_key')
+          throw new AppError('CONCURRENT_UPDATE');
+        if (e.code === '23505' && e.constraint === 'memberships_identity_key')
+          throw new AppError('INVITATION_INVALID');
+        throw error;
+      });
+
+    if (existing) {
+      if (!session) throw new AppError('UNAUTHENTICATED');
+      this.requireAuthenticated(session);
+      if (session.identityId !== existing.id) throw new AppError('FORBIDDEN');
+      identity = () => Promise.resolve(existing.id);
+      await inTenant(accept);
+      return withIdentityTransaction(this.db, existing.id, async (tx) => {
+        const enrolled = await this.hasActiveFactor(tx, existing.id);
+        const state: SessionAuthState =
+          !enrolled && (await this.mfaRequired(tx)) ? 'MFA_ENROLLMENT_REQUIRED' : 'AUTHENTICATED';
+        const tokens = await reissueTokens(
+          tx,
+          session,
+          { state, activeTenantId: inv.tenantId },
+          now,
+        );
+        return { state, tokens, newIdentity: false };
+      });
+    }
+
+    if (!account) {
+      throw new AppError('VALIDATION_FAILED', {
+        fields: [
+          { field: 'displayName', code: 'required' },
+          { field: 'password', code: 'required' },
+        ],
+      });
+    }
+    const issue = checkPasswordPolicy(account.password, inv.email);
+    if (issue) {
+      throw new AppError('VALIDATION_FAILED', {
+        fields: [{ field: 'password', code: `password_${issue}` }],
+      });
+    }
+    const passwordHash = await hashPassword(account.password); // outside the transaction: slow
+    await inTenant(async (tx) => {
+      identity = async () => {
+        const row = await tx
+          .insertInto('iam.identities')
+          .values({
+            email: inv.email,
+            display_name: account.displayName,
+            password_hash: passwordHash,
+            preferred_language: account.language,
+          })
+          .returning('id')
+          .executeTakeFirstOrThrow();
+        newId = row.id;
+        await this.audit(tx, user(row.id), meta, {
+          action: 'iam.identity.created',
+          outcome: 'success',
+          subjectId: row.id,
+          tenantId: inv.tenantId,
+          metadata: { reason: 'invitation_accepted' },
+        });
+        return row.id;
+      };
+      await accept(tx);
+    });
+    const id = newId as string | null;
+    if (!id) throw new Error('invitation accepted without an identity');
+    const opened = await withIdentityTransaction(this.db, id, (tx) =>
+      this.openSession(tx, id, meta, now, { reason: 'invitation_accepted' }),
+    );
+    return { ...opened, newIdentity: true };
   }
 
   /** The session behind an access token, or null (expired, revoked, unknown, disabled). */
@@ -838,7 +1038,15 @@ export class AuthService {
       .where('m.status', '=', 'ACTIVE')
       .where('r.role_code', 'in', [...MFA_REQUIRED_ROLES])
       .executeTakeFirst();
-    return m !== undefined;
+    if (m) return true;
+    // FR-IAM-06: a tenant can require it from everyone. RLS shows the settings of the
+    // identity's own ACTIVE tenants only. Read at sign-in, so it applies from the next one.
+    const t = await tx
+      .selectFrom('tenancy.tenant_security_settings')
+      .select('tenant_id')
+      .where('mfa_required_all', '=', true)
+      .executeTakeFirst();
+    return t !== undefined;
   }
 
   /** The tenant to select automatically: the only ACTIVE membership, if there is exactly one. */

@@ -33,6 +33,7 @@ const EXPECTED = [
   '0005_iam_authentication',
   '0006_rbac_and_organization_units',
   '0007_organization_management',
+  '0008_users_and_invitations',
 ];
 
 describe.skipIf(!it_db)('migrations (real PostgreSQL, app_owner role)', () => {
@@ -276,7 +277,7 @@ describe.skipIf(!it_db)('migrations (real PostgreSQL, app_owner role)', () => {
 
   it('0006 leaves FORCE row level security on, and the runtime can no longer set privileged (DB-16, DB-18)', async () => {
     const { owner, runtime, tenants, memberships } = await databaseAt0005('force');
-    await migrateToLatest(owner);
+    await migrateUpTo(owner, '0007_organization_management'); // 0008 drops the column
     for (const t of ['iam.memberships', 'audit.audit_events', 'iam.role_assignments']) {
       expect(await forced(owner, t), t).toBe(true);
     }
@@ -359,8 +360,37 @@ describe.skipIf(!it_db)('migrations (real PostgreSQL, app_owner role)', () => {
     expect(await migrateToLatest(owner)).toEqual([
       '0006_rbac_and_organization_units',
       '0007_organization_management',
+      '0008_users_and_invitations',
     ]);
     expect(await forced(owner, 'iam.memberships')).toBe(true);
+  });
+
+  it('0008 drops the interim flag and keeps memberships and their roles (DB-18)', async () => {
+    const { owner, adminUrl, memberships } = await databaseAt0005('contract');
+    await migrateToLatest(owner);
+    const admin = createDb(adminUrl, { maxConnections: 1 });
+    open.push(admin);
+    const column = await sql`
+      select 1 from information_schema.columns
+      where table_schema = 'iam' and table_name = 'memberships' and column_name = 'privileged'`.execute(
+      admin,
+    );
+    expect(column.rows).toEqual([]);
+    const kept = await sql<{ id: string; status: string; version: number }>`
+      select id, status, version from iam.memberships`.execute(admin);
+    expect(kept.rows.map((r) => r.id).sort()).toEqual(memberships.map((m) => m.id).sort());
+    expect(kept.rows.every((r) => r.version === 1)).toBe(true);
+    const owners = await sql<{ n: number }>`
+      select count(*)::int as n from iam.role_assignments where role_code = 'TO'`.execute(admin);
+    expect(owners.rows[0]!.n).toBe(memberships.filter((m) => m.privileged).length);
+    for (const t of [
+      'iam.memberships',
+      'iam.invitations',
+      'iam.invitation_roles',
+      'tenancy.tenant_security_settings',
+    ]) {
+      expect(await forced(owner, t), t).toBe(true);
+    }
   });
 
   it('0007 gives existing companies the SD-04 numbering defaults and locks the base currency after posting', async () => {

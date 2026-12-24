@@ -14,13 +14,13 @@ describe('server localization', () => {
   });
 
   it('no message is empty or left untranslated', () => {
-    const en = CATALOGS.en as unknown as Record<string, Record<string, string>>;
-    const id = CATALOGS.id as unknown as Record<string, Record<string, string>>;
-    for (const group of Object.keys(en)) {
-      for (const key of Object.keys(en[group] ?? {})) {
-        expect(id[group]?.[key]?.trim().length, `${group}.${key}`).toBeGreaterThan(0);
-        expect(id[group]?.[key], `${group}.${key} untranslated`).not.toBe(en[group]?.[key]);
-      }
+    const at = (catalog: unknown, key: string) =>
+      key.split('.').reduce<unknown>((o, k) => (o as Record<string, unknown>)[k], catalog);
+    for (const key of flattenKeys(CATALOGS.en)) {
+      const [en, id] = [at(CATALOGS.en, key), at(CATALOGS.id, key)];
+      expect(String(en).trim(), key).not.toBe('');
+      expect(String(id).trim(), key).not.toBe('');
+      expect(id, `${key} untranslated`).not.toBe(en);
     }
   });
 

@@ -31,6 +31,15 @@ export const RATE_LIMITS = {
   recovery: { points: 5, durationMs: 60 * 60_000 },
   /** Failed current-password checks on password change, per identity. */
   passwordChange: { points: 5, durationMs: 15 * 60_000 },
+  /** Invitations sent or resent per inviter and tenant (P0.5 plan §4). */
+  inviteSender: { points: 50, durationMs: 60 * 60_000 },
+  /** Invitations sent or resent per tenant (P0.5 plan §4). */
+  inviteTenant: { points: 200, durationMs: 24 * 60 * 60_000 },
+  /** Invitation accept attempts and failed lookups per IP (P0.5 plan §4). */
+  inviteAccept: { points: 20, durationMs: 15 * 60_000 },
 } as const;
+
+/** Invitations (P0.5 plan §4, approved 2026-12-22): single use, valid this long after sending. */
+export const INVITATION_LIFETIME_MS = 7 * 24 * 60 * 60_000;
 
 export type RateLimitName = keyof typeof RATE_LIMITS;

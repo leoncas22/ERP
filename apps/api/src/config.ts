@@ -37,7 +37,26 @@ const WorkerEnvSchema = z.object({
   WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(20).default(4),
   WORKER_POLL_INTERVAL_MS: z.coerce.number().int().min(100).max(60000).default(2000),
   WORKER_HEARTBEAT_FILE: z.string().min(1).optional(),
+  APP_BASE_URL: z.string().optional(),
+  SMTP_HOST: z.string().min(1).optional(),
+  SMTP_PORT: z.coerce.number().int().min(1).max(65535).optional(),
+  SMTP_SECURITY: z.enum(['none', 'starttls', 'tls']).optional(),
+  SMTP_USER: z.string().optional(),
+  SMTP_PASSWORD: z.string().optional(),
+  MAIL_FROM: z.string().min(3).max(320).optional(),
 });
+
+/** How the worker sends email (P0.5 plan §4: SMTP, TLS required outside local development). */
+export type MailConfig = Readonly<{
+  /** Public address of the application, used for links in emails (no trailing slash). */
+  baseUrl: string;
+  host: string;
+  port: number;
+  /** `starttls` and `tls` both refuse to send unencrypted or to an unverified server. */
+  security: 'none' | 'starttls' | 'tls';
+  auth: Readonly<{ user: string; password: string }> | undefined;
+  from: string;
+}>;
 
 export type WorkerConfig = Readonly<{
   nodeEnv: 'development' | 'test' | 'production';
@@ -47,6 +66,7 @@ export type WorkerConfig = Readonly<{
   concurrency: number;
   pollIntervalMs: number;
   heartbeatFile: string | undefined;
+  mail: MailConfig;
 }>;
 
 export class ConfigError extends Error {
@@ -59,6 +79,53 @@ export class ConfigError extends Error {
 function issues(error: z.ZodError): string[] {
   // Report variable names and rules only; never echo values (they may be secrets).
   return error.issues.map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`);
+}
+
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+function mailConfig(e: z.output<typeof WorkerEnvSchema>): MailConfig {
+  const problems: string[] = [];
+  const production = e.NODE_ENV === 'production';
+  if (production) {
+    for (const k of ['APP_BASE_URL', 'SMTP_HOST', 'SMTP_SECURITY', 'MAIL_FROM'] as const) {
+      if (!e[k]) problems.push(`${k}: required in production`);
+    }
+  }
+  const baseUrl = (e.APP_BASE_URL ?? 'http://localhost:5173').replace(/\/$/, '');
+  // "Local development" is decided by where the links point, not by NODE_ENV: the Compose stack
+  // runs with NODE_ENV=production on localhost.
+  let local = false;
+  if (!isOrigin(baseUrl)) {
+    problems.push('APP_BASE_URL: must be an origin like https://erp.example.com');
+  } else {
+    const u = new URL(baseUrl);
+    local = LOCAL_HOSTS.has(u.hostname);
+    if (!local && u.protocol !== 'https:') problems.push('APP_BASE_URL: must use https');
+  }
+  const security = e.SMTP_SECURITY ?? 'none';
+  if (security === 'none' && !local) {
+    problems.push('SMTP_SECURITY: TLS (starttls or tls) is required outside local development');
+  }
+  if (Boolean(e.SMTP_USER) !== Boolean(e.SMTP_PASSWORD)) {
+    problems.push('SMTP_USER: SMTP_USER and SMTP_PASSWORD go together');
+  }
+  if (e.SMTP_USER && security === 'none') {
+    problems.push('SMTP_SECURITY: credentials are never sent without TLS');
+  }
+  const from = e.MAIL_FROM ?? 'STOCKWISE <no-reply@stockwise.test>';
+  if (/[\r\n]/.test(from) || !/^(?:[^<>@]*<)?[^\s<>@]+@[^\s<>@]+>?$/.test(from)) {
+    problems.push('MAIL_FROM: must be an address like "STOCKWISE <no-reply@example.com>"');
+  }
+  if (problems.length > 0) throw new ConfigError(problems);
+  return Object.freeze({
+    baseUrl,
+    host: e.SMTP_HOST ?? 'localhost',
+    port: e.SMTP_PORT ?? { none: 1025, starttls: 587, tls: 465 }[security],
+    security,
+    auth:
+      e.SMTP_USER && e.SMTP_PASSWORD ? { user: e.SMTP_USER, password: e.SMTP_PASSWORD } : undefined,
+    from,
+  });
 }
 
 /** Background worker configuration (src/worker.ts). */
@@ -74,6 +141,7 @@ export function loadWorkerConfig(env: NodeJS.ProcessEnv = process.env): WorkerCo
     concurrency: e.WORKER_CONCURRENCY,
     pollIntervalMs: e.WORKER_POLL_INTERVAL_MS,
     heartbeatFile: e.WORKER_HEARTBEAT_FILE,
+    mail: mailConfig(e),
   });
 }
 

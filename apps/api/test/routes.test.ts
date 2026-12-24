@@ -9,7 +9,7 @@ import { AuthService } from '../src/iam/service.js';
 import { ORG_RESOURCES } from '../src/tenancy/org-routes.js';
 
 /**
- * HTTP surface (P0.2 → P0.5b). No route lets a client create or choose a tenant context: the
+ * HTTP surface (P0.2 → P0.5c). No route lets a client create or choose a tenant context: the
  * only tenant selector (`POST /auth/tenant`) needs an authenticated session and is checked
  * against that identity's memberships (BR-TEN-02). Requests without a session never reach a
  * database path (the fake database below throws if touched).
@@ -57,8 +57,8 @@ function app(withAuth = true) {
   });
 }
 
-describe('HTTP surface in P0.5a', () => {
-  it('registers only health, readiness, authentication, tenant, RBAC and organization routes', async () => {
+describe('HTTP surface', () => {
+  it('registers only health, readiness, authentication, tenant, RBAC, organization and user routes', async () => {
     const a = app();
     await a.ready();
     const routes = a.printRoutes({ commonPrefix: false });
@@ -92,14 +92,34 @@ describe('HTTP surface in P0.5a', () => {
         ]),
         '/api/v1/org/companies/:id/settings',
         '/api/v1/org/companies/:id/numbering',
+        '/api/v1/auth/invitations/preview',
+        '/api/v1/auth/invitations/accept',
+        '/api/v1/users',
+        '/api/v1/users/:id/roles',
+        '/api/v1/users/:id/disable',
+        '/api/v1/users/:id/enable',
+        '/api/v1/invitations',
+        '/api/v1/invitations/:id/resend',
+        '/api/v1/invitations/:id/revoke',
+        '/api/v1/tenant/security',
       ]),
     );
   });
 
-  it('every organization route, read or write, requires a session before any database access', async () => {
+  it('every organization and user route, read or write, requires a session before any database access', async () => {
     const a = app();
     const forged = '00000000-0000-4000-8000-000000000000';
-    const calls: ['GET' | 'POST' | 'PATCH', string][] = [
+    const calls: ['GET' | 'POST' | 'PATCH' | 'PUT', string][] = [
+      ['GET', '/api/v1/users'],
+      ['PUT', `/api/v1/users/${forged}/roles`],
+      ['POST', `/api/v1/users/${forged}/disable`],
+      ['POST', `/api/v1/users/${forged}/enable`],
+      ['GET', '/api/v1/invitations'],
+      ['POST', '/api/v1/invitations'],
+      ['POST', `/api/v1/invitations/${forged}/resend`],
+      ['POST', `/api/v1/invitations/${forged}/revoke`],
+      ['GET', '/api/v1/tenant/security'],
+      ['PATCH', '/api/v1/tenant/security'],
       ['GET', '/api/v1/org/units'],
       ['PATCH', `/api/v1/org/companies/${forged}/settings`],
       ['GET', `/api/v1/org/companies/${forged}/settings`],

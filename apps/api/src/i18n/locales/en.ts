@@ -92,6 +92,26 @@ export const en = {
       'The first 16 digits of every NITKU must be the company NPWP. This value breaks that.',
     head_office_tax_location:
       'The head-office tax location is required while the company has an NPWP.',
+    already_member: 'This person is already a user of the organization.',
+    already_invited: 'An open invitation for this address already exists. Resend or revoke it.',
+  },
+  /** Emails (FR-NOTIF-01, FR-IAM-03). */
+  mail: {
+    footer: 'This message was sent automatically by STOCKWISE. Replies are not read.',
+    invitation: {
+      subject: 'Invitation to join {{tenant}} on STOCKWISE',
+      intro: '{{inviter}} invites you to join {{tenant}} on STOCKWISE.',
+      button: 'Accept the invitation',
+      expiry: 'The link works once and expires on {{expires}}.',
+      ignore: 'If you did not expect this invitation, ignore this email. Do not forward the link.',
+    },
+    privilegedRole: {
+      title: 'Administrator roles changed in {{tenant}}',
+      added: '{{subject}} now has the role {{role}} in {{tenant}}.',
+      removed: '{{subject}} no longer has the role {{role}} in {{tenant}}.',
+      advice:
+        'You receive this because you are an Owner. If you did not expect this change, review it on the Users page.',
+    },
   },
   /** Predefined role names (05 §2; 10 §3.5, API-05). */
   roles: {

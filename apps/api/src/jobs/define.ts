@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { Database } from '../db/schema.js';
 import { type Actor, CORRELATION_ID } from '../kernel/identity.js';
 import type { Logger } from '../kernel/logging.js';
+import type { MailTransport } from '../notifications/mail.js';
 
 /**
  * Job definitions (ADR-005, SY-04).
@@ -74,7 +75,32 @@ export interface SystemJobDefinition<S extends z.ZodType = z.ZodType> extends Jo
   run(ctx: SystemJobContext, data: z.output<S>): Promise<void>;
 }
 
-export type JobDefinition = TenantJobDefinition | SystemJobDefinition;
+/** What an effect job may use outside its transactions. */
+export interface EffectServices {
+  mail: MailTransport;
+  /** Public address of the application, for links (no trailing slash). */
+  baseUrl: string;
+}
+
+/**
+ * A tenant job with network I/O (email). PC-08 forbids that inside a database transaction, so
+ * the job has three steps: `prepare` loads what is needed in one tenant transaction (null =
+ * nothing to do any more), `perform` does the I/O with no transaction open, and `complete`
+ * records the result in a second one. Delivery is at least once: a failure after `perform`
+ * repeats all three steps.
+ */
+export interface TenantEffectJobDefinition<
+  S extends z.ZodType = z.ZodType,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- erased in the registry
+  P = any,
+> extends JobDefinitionBase<S> {
+  readonly scope: 'tenant_effect';
+  prepare(ctx: TenantJobContext, data: z.output<S>): Promise<P | null>;
+  perform(services: EffectServices, prepared: P): Promise<void>;
+  complete(ctx: TenantJobContext, data: z.output<S>, prepared: P): Promise<void>;
+}
+
+export type JobDefinition = TenantJobDefinition | TenantEffectJobDefinition | SystemJobDefinition;
 
 export class JobDefinitionError extends Error {
   constructor(message: string) {
@@ -105,6 +131,14 @@ export function defineTenantJob<S extends z.ZodType>(def: {
     maxAttempts,
     run: def.run,
   });
+}
+
+export function defineTenantEffectJob<S extends z.ZodType, P>(
+  def: Omit<TenantEffectJobDefinition<S, P>, 'scope' | 'maxAttempts'> & { maxAttempts?: number },
+): TenantEffectJobDefinition<S, P> {
+  const maxAttempts = def.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
+  checkBase(def.name, maxAttempts);
+  return Object.freeze({ ...def, scope: 'tenant_effect', maxAttempts });
 }
 
 export function defineSystemJob<S extends z.ZodType>(def: {

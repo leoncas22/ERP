@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { notificationSend } from '../iam/notification-job.js';
 import { defineSystemJob, type JobDefinition } from './define.js';
 
 /**
@@ -17,4 +18,4 @@ export const systemPing = defineSystemJob({
   },
 });
 
-export const PRODUCTION_JOBS: readonly JobDefinition[] = [systemPing];
+export const PRODUCTION_JOBS: readonly JobDefinition[] = [systemPing, notificationSend];

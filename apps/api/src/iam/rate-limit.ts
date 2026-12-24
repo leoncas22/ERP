@@ -29,6 +29,11 @@ export interface AttemptLimiter {
   check(name: RateLimitName, ...parts: string[]): Promise<RateLimitDecision>;
   /** Counts one failed (or, for loginIp, any) attempt. */
   fail(name: RateLimitName, ...parts: string[]): Promise<void>;
+  /**
+   * Counts one attempt and says whether it is over the limit, in one atomic step: concurrent
+   * requests cannot pass together the way a separate check and count could.
+   */
+  take(name: RateLimitName, ...parts: string[]): Promise<RateLimitDecision>;
   /** Clears the counter after a success. */
   reset(name: RateLimitName, ...parts: string[]): Promise<void>;
 }
@@ -63,6 +68,15 @@ function build(make: (name: RateLimitName) => RateLimiterAbstract): AttemptLimit
       } catch (error) {
         // Over the limit is expected here; only store errors propagate.
         if (!(error instanceof RateLimiterRes)) throw error;
+      }
+    },
+    async take(name, ...parts) {
+      try {
+        await get(name).consume(digest(name, parts), 1);
+        return { blocked: false, retryAfterMs: 0 };
+      } catch (error) {
+        if (!(error instanceof RateLimiterRes)) throw error;
+        return { blocked: true, retryAfterMs: Math.max(error.msBeforeNext, 1000) };
       }
     },
     async reset(name, ...parts) {

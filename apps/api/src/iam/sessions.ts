@@ -264,6 +264,56 @@ export async function revokeSession(
     .execute();
 }
 
+/**
+ * Signs an identity out of one tenant (FR-IAM-05): every live session working in it ends.
+ * Sessions in another tenant keep working; returns how many were revoked.
+ */
+export async function revokeTenantSessions(
+  tx: Transaction<Database>,
+  identityId: string,
+  tenantId: string,
+  reason: string,
+  now: Date,
+): Promise<number> {
+  const r = await tx
+    .updateTable('iam.sessions')
+    .set({ revoked_at: now, revoked_reason: reason })
+    .where('identity_id', '=', identityId)
+    .where('active_tenant_id', '=', tenantId)
+    .where('revoked_at', 'is', null)
+    .executeTakeFirst();
+  return Number(r.numUpdatedRows);
+}
+
+/**
+ * IAM-06 for people who become Owner or Administrator while signed in without a second factor:
+ * their live sessions go back to the enrollment step, so no request reaches data with the new
+ * role before enrollment. No effect when a factor is already enrolled.
+ */
+export async function requireEnrollmentNow(
+  tx: Transaction<Database>,
+  identityId: string,
+): Promise<void> {
+  await tx
+    .updateTable('iam.sessions')
+    .set({ auth_state: 'MFA_ENROLLMENT_REQUIRED' })
+    .where('identity_id', '=', identityId)
+    .where('auth_state', '=', 'AUTHENTICATED')
+    .where('revoked_at', 'is', null)
+    .where((eb) =>
+      eb.not(
+        eb.exists(
+          eb
+            .selectFrom('iam.totp_factors')
+            .select('id')
+            .where('identity_id', '=', identityId)
+            .where('status', '=', 'ACTIVE'),
+        ),
+      ),
+    )
+    .execute();
+}
+
 /** Revokes every live session of an identity except `keepSessionId`; returns how many. */
 export async function revokeIdentitySessions(
   db: Db,

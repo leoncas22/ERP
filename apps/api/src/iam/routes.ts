@@ -92,6 +92,25 @@ const ChangePassword = z
     code: z.string().max(64).optional(),
   })
   .strict();
+/** The token travels in the body only: never in a URL, where logs and history would keep it. */
+const invitationToken = z.string().min(1).max(200);
+const PreviewInvitation = z.object({ token: invitationToken }).strict();
+const AcceptInvitation = z
+  .object({
+    token: invitationToken,
+    account: z
+      .object({
+        displayName: z.string().trim().min(1).max(120),
+        password: z
+          .string()
+          .min(1)
+          .max(PASSWORD_MAX_LENGTH * 4),
+        language: z.enum(['en', 'id']),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
 const Preferences = z.object({ language: z.enum(['en', 'id']) }).strict();
 const SelectTenant = z.object({ tenantId: z.string().refine(isUuid, 'invalid_format') }).strict();
 
@@ -197,6 +216,27 @@ export function authRoutes(app: FastifyInstance, opts: AuthRouteOptions): void {
     );
     setTokens(reply, tokens, now());
     return reply.code(204).send();
+  });
+
+  // Public: possession of the emailed token is the authorization (10 §5.5).
+  app.post('/auth/invitations/preview', async (req) => {
+    const { token } = parseInput(PreviewInvitation, req.body);
+    return auth.previewInvitation(token, requestMeta(req));
+  });
+
+  app.post('/auth/invitations/accept', async (req, reply) => {
+    const body = parseInput(AcceptInvitation, req.body);
+    const previous = req.authSession;
+    const result = await auth.acceptInvitation(
+      previous,
+      body.token,
+      body.account,
+      requestMeta(req),
+    );
+    // A new account replaces whatever session this browser held.
+    if (previous && result.newIdentity) await auth.signOut(previous, requestMeta(req));
+    setTokens(reply, result.tokens, now());
+    return { state: result.state };
   });
 
   app.post('/auth/preferences', async (req, reply) => {

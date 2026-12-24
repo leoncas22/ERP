@@ -64,7 +64,7 @@ export class Browser {
   }
 
   async request(
-    method: 'GET' | 'POST' | 'PATCH',
+    method: 'GET' | 'POST' | 'PATCH' | 'PUT',
     url: string,
     payload?: unknown,
     headers: Record<string, string> = {},
@@ -96,6 +96,10 @@ export class Browser {
 
   post(url: string, payload?: unknown, headers?: Record<string, string>) {
     return this.request('POST', url, payload ?? {}, headers);
+  }
+
+  put(url: string, payload: unknown, headers?: Record<string, string>) {
+    return this.request('PUT', url, payload, headers);
   }
 
   patch(url: string, payload: unknown, headers?: Record<string, string>) {

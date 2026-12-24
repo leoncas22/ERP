@@ -10,19 +10,26 @@ import type { AuthService } from '../iam/service.js';
 import { AppError } from '../kernel/errors.js';
 import { claimIdempotencyKey, completeIdempotencyKey } from '../kernel/idempotency.js';
 import { isUuid } from '../kernel/identity.js';
-import { assertTenantWritable, type Caller, TargetNotFound, type UnitKind } from './management.js';
+import {
+  assertTenantWritable,
+  type Caller,
+  TargetNotFound,
+  type TargetKind,
+} from './management.js';
 
 /**
  * Shared HTTP plumbing for organization reads and commands (10 §1, §4).
  */
 
 /** Allow-list for the denied-access event: the target type and id live in their own columns. */
-const DENIED_POLICIES: Record<UnitKind, ReturnType<typeof defineAuditPolicy>> = {
+const DENIED_POLICIES: Record<TargetKind, ReturnType<typeof defineAuditPolicy>> = {
   company: defineAuditPolicy({ entityType: 'tenancy.company', metadata: {} }),
   branch: defineAuditPolicy({ entityType: 'tenancy.branch', metadata: {} }),
   business_unit: defineAuditPolicy({ entityType: 'tenancy.business_unit', metadata: {} }),
   warehouse: defineAuditPolicy({ entityType: 'tenancy.warehouse', metadata: {} }),
   tax_location: defineAuditPolicy({ entityType: 'tenancy.tax_business_location', metadata: {} }),
+  membership: defineAuditPolicy({ entityType: 'iam.membership', metadata: {} }),
+  invitation: defineAuditPolicy({ entityType: 'iam.invitation', metadata: {} }),
 };
 
 export interface OrgRouteDeps {
@@ -65,7 +72,7 @@ export function pathId(req: FastifyRequest): string {
 export async function recordNotFound(
   deps: OrgRouteDeps,
   req: FastifyRequest,
-  kind: UnitKind,
+  kind: TargetKind,
   targetId: string,
 ): Promise<never> {
   const session = requireSession(req);
@@ -92,6 +99,7 @@ const CONSTRAINT_FIELDS: Record<string, [string, string]> = {
   document_prefixes_prefix_key: ['prefixes', 'duplicate'],
   branches_tax_location_fkey: ['taxLocationId', 'invalid_value'],
   companies_base_currency_locked: ['baseCurrency', 'invalid_value'],
+  invitations_one_open: ['email', 'already_invited'],
 };
 
 /** Database rule violations become field errors; everything else passes through. */

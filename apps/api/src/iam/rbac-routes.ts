@@ -6,6 +6,7 @@ import { CATALOGS } from '../i18n/index.js';
 import { AppError } from '../kernel/errors.js';
 import { loadAuthorizer } from './authorization.js';
 import { ASSIGNABLE_SCOPES, rolePermissions, TENANT_ROLES } from './permissions.js';
+import { scopedRoleView } from './role-assignments.js';
 import { requireSession } from './routes.js';
 import type { AuthService } from './service.js';
 
@@ -30,13 +31,13 @@ export function rbacRoutes(
       tenantId: ctx.tenantId,
       assignments: authz.assignments.map((a) => ({
         id: a.id,
-        role: a.role,
-        scope: {
-          level: a.level,
-          ...(a.companyId ? { companyId: a.companyId } : {}),
-          ...(a.branchId ? { branchId: a.branchId } : {}),
-          ...(a.warehouseId ? { warehouseId: a.warehouseId } : {}),
-        },
+        ...scopedRoleView({
+          role_code: a.role,
+          scope_level: a.level,
+          company_id: a.companyId,
+          branch_id: a.branchId,
+          warehouse_id: a.warehouseId,
+        }),
       })),
       permissions: authz.summary(),
     };

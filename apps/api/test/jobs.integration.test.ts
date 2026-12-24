@@ -13,7 +13,14 @@ import {
   type TenantContext,
   withTenantTransaction,
 } from '../src/db/tenant-context.js';
-import { defineSystemJob, defineTenantJob, type JobDefinition } from '../src/jobs/define.js';
+import {
+  defineSystemJob,
+  defineTenantEffectJob,
+  defineTenantJob,
+  type JobDefinition,
+  type SystemJobDefinition,
+  type TenantJobDefinition,
+} from '../src/jobs/define.js';
 import { enqueueSystemJob, enqueueTenantJob, JobEnqueueError } from '../src/jobs/enqueue.js';
 import { buildTaskList, graphileLogger } from '../src/jobs/runtime.js';
 import { createLogger } from '../src/kernel/logging.js';
@@ -148,7 +155,59 @@ describe.skipIf(!it_db)('job runtime (real PostgreSQL, Graphile Worker as app_ru
     },
   });
 
-  const JOBS: JobDefinition[] = [recordProbe, flaky, alwaysFails, systemProbe];
+  // An effect job: the "send" records what other sessions see while it runs.
+  const steps: string[] = [];
+  let sendFailuresLeft = 0;
+  let nothingToSend = false;
+  let duringSend: (() => Promise<void>) | undefined;
+  const effect = defineTenantEffectJob({
+    name: 'it.effect',
+    data: z.object({ targetId: z.uuid() }).strict(),
+    maxAttempts: 3,
+    prepare: async (ctx, data) => {
+      steps.push('prepare');
+      if (nothingToSend) return null;
+      await recordAudit(
+        ctx.tx,
+        jobAuditPolicy,
+        ctx.actor,
+        { correlationId: ctx.correlationId },
+        { action: 'kernel.job.effect_prepared', targetId: data.targetId, metadata: {} },
+      );
+      return { to: 'x@example.test' };
+    },
+    perform: async (services, prepared) => {
+      steps.push('perform');
+      await duringSend?.();
+      if (sendFailuresLeft > 0) {
+        sendFailuresLeft -= 1;
+        throw new Error('relay down');
+      }
+      await services.mail.send({ to: prepared.to, subject: 's', text: 't', html: 'h' });
+    },
+    complete: (_ctx, _data, prepared) => {
+      steps.push(`complete ${prepared.to}`);
+      return Promise.resolve();
+    },
+  });
+  const sent: string[] = [];
+  let withEffects = true;
+  const effects = {
+    baseUrl: 'http://localhost:5173',
+    mail: {
+      send: (m: { to: string }) => {
+        sent.push(m.to);
+        return Promise.resolve();
+      },
+    },
+  };
+
+  const JOBS: (TenantJobDefinition | SystemJobDefinition)[] = [
+    recordProbe,
+    flaky,
+    alwaysFails,
+    systemProbe,
+  ];
   const calls = new Map<string, number>();
   const counted = JOBS.map((j) => ({
     ...j,
@@ -165,7 +224,11 @@ describe.skipIf(!it_db)('job runtime (real PostgreSQL, Graphile Worker as app_ru
       schema: JOB_SCHEMA,
       noHandleSignals: true,
       logger: graphileLogger(log),
-      taskList: buildTaskList(counted, { db: runtime, logger: log }),
+      taskList: buildTaskList([...counted, effect], {
+        db: runtime,
+        logger: log,
+        ...(withEffects ? { effects } : {}),
+      }),
     });
     // Graphile Worker records a failure (fail_job) without awaiting it, so runOnce can resolve
     // just before the row is unlocked and last_error written. Wait until no job of this suite
@@ -220,6 +283,66 @@ describe.skipIf(!it_db)('job runtime (real PostgreSQL, Graphile Worker as app_ru
 
   afterAll(async () => {
     await Promise.all([platform, runtime, admin].map((d) => d?.destroy()));
+  });
+
+  describe('jobs with an external effect (PC-08)', () => {
+    beforeEach(() => {
+      steps.length = 0;
+      sent.length = 0;
+      sendFailuresLeft = 0;
+      nothingToSend = false;
+      duringSend = undefined;
+      withEffects = true;
+    });
+    const enqueue = async () => {
+      const targetId = randomUUID();
+      await withTenantTransaction(runtime, A, (tx) =>
+        enqueueTenantJob(tx, effect, { targetId }, { correlationId: 'it-effect' }),
+      );
+      return targetId;
+    };
+
+    it('performs the effect after the first transaction commits, then completes', async () => {
+      const targetId = await enqueue();
+      let committed = 0;
+      duringSend = async () => {
+        committed = (
+          await withTenantTransaction(runtime, A, (tx) =>
+            listAuditForTarget(tx, 'kernel.job', targetId),
+          )
+        ).length;
+      };
+      await work();
+      expect(steps).toEqual(['prepare', 'perform', 'complete x@example.test']);
+      expect(committed).toBe(1);
+      expect(sent).toEqual(['x@example.test']);
+      expect(await jobs('it.effect')).toEqual([]);
+    });
+
+    it('a failed effect repeats all steps and completes once', async () => {
+      sendFailuresLeft = 1;
+      await enqueue();
+      await work();
+      expect(steps).toEqual(['prepare', 'perform']);
+      expect((await jobs('it.effect'))[0]).toMatchObject({ attempts: 1 });
+      await makeRunnable('it.effect');
+      await work();
+      expect(steps.slice(2)).toEqual(['prepare', 'perform', 'complete x@example.test']);
+      expect(sent).toHaveLength(1);
+    });
+
+    it('does nothing when prepare finds nothing to send, and fails without services', async () => {
+      nothingToSend = true;
+      await enqueue();
+      await work();
+      expect(steps).toEqual(['prepare']);
+      expect(await jobs('it.effect')).toEqual([]);
+      withEffects = false;
+      await enqueue();
+      await work();
+      expect(steps).toEqual(['prepare']);
+      expect((await jobs('it.effect'))[0]?.last_error).toContain('not configured');
+    });
   });
 
   describe('schema and role boundaries', () => {

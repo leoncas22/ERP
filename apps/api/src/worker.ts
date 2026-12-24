@@ -10,6 +10,7 @@ import { UnsafeRuntimeRoleError, waitForSafeRuntimeRole } from './db/runtime-rol
 import { PRODUCTION_JOBS } from './jobs/registry.js';
 import { buildTaskList, graphileLogger } from './jobs/runtime.js';
 import { createLogger } from './kernel/logging.js';
+import { createSmtpTransport } from './notifications/smtp.js';
 
 /**
  * Background worker entry point (ADR-005, 08 §3.2): the API image with a different command.
@@ -67,7 +68,11 @@ async function main(): Promise<void> {
       pollInterval: config.pollIntervalMs,
       noHandleSignals: true,
       logger: graphileLogger(log),
-      taskList: buildTaskList(PRODUCTION_JOBS, { db, logger: log }),
+      taskList: buildTaskList(PRODUCTION_JOBS, {
+        db,
+        logger: log,
+        effects: { mail: createSmtpTransport(config.mail), baseUrl: config.mail.baseUrl },
+      }),
     },
     undefined,
     [],

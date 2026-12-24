@@ -64,10 +64,13 @@ type Tx = Transaction<Database>;
 
 export type UnitKind = 'company' | 'branch' | 'business_unit' | 'warehouse' | 'tax_location';
 
+/** What a 404 can be about: organization units, and users and invitations (P0.5c). */
+export type TargetKind = UnitKind | 'membership' | 'invitation';
+
 /** Out of scope or unknown: the route answers 404 and records `authz.target_not_found`. */
 export class TargetNotFound extends AppError {
   constructor(
-    readonly kind: UnitKind,
+    readonly kind: TargetKind,
     readonly targetId: string,
   ) {
     super('NOT_FOUND');
@@ -102,7 +105,7 @@ export async function assertTenantWritable(tx: Tx): Promise<void> {
   if (t.status === 'SUSPENDED') throw new AppError('TENANT_SUSPENDED');
 }
 
-function checkVersion(row: { version: number }, version: number): void {
+export function checkVersion(row: { version: number }, version: number): void {
   if (row.version !== version) throw new AppError('STALE_VERSION');
 }
 

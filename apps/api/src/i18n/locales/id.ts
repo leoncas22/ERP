@@ -96,6 +96,28 @@ export const id: Catalog = {
       '16 digit pertama setiap NITKU harus NPWP perusahaan. Nilai ini melanggar aturan itu.',
     head_office_tax_location:
       'Lokasi pajak kantor pusat wajib ada selama perusahaan memiliki NPWP.',
+    already_member: 'Orang ini sudah menjadi pengguna organisasi.',
+    already_invited:
+      'Sudah ada undangan terbuka untuk alamat ini. Kirim ulang atau batalkan undangan itu.',
+  },
+  /** Emails (FR-NOTIF-01, FR-IAM-03). */
+  mail: {
+    footer: 'Pesan ini dikirim otomatis oleh STOCKWISE. Balasan tidak dibaca.',
+    invitation: {
+      subject: 'Undangan bergabung dengan {{tenant}} di STOCKWISE',
+      intro: '{{inviter}} mengundang Anda bergabung dengan {{tenant}} di STOCKWISE.',
+      button: 'Terima undangan',
+      expiry: 'Tautan ini hanya berlaku sekali dan kedaluwarsa pada {{expires}}.',
+      ignore:
+        'Jika Anda tidak menantikan undangan ini, abaikan email ini. Jangan teruskan tautannya.',
+    },
+    privilegedRole: {
+      title: 'Peran administrator berubah di {{tenant}}',
+      added: '{{subject}} kini memiliki peran {{role}} di {{tenant}}.',
+      removed: '{{subject}} tidak lagi memiliki peran {{role}} di {{tenant}}.',
+      advice:
+        'Anda menerima email ini karena Anda adalah Pemilik. Jika perubahan ini tidak Anda duga, periksa di halaman Pengguna.',
+    },
   },
   /** Predefined role names (05 §2; 10 §3.5, API-05). */
   roles: {

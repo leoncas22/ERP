@@ -15,10 +15,13 @@ import type { Database } from './schema.js';
  * - Authentication (next P0 subphase): IAM.resolveRequestContext, after verifying an ACTIVE
  *   membership for the session's identity. A client-supplied tenant ID is a selector to
  *   check, never proof (BR-TEN-02, BT-07).
+ * - Invitation acceptance (P0.5c): the tenant of the invitation whose token was presented,
+ *   read from the stored row (src/db/invitation-context.ts).
  * - Job runtime: the worker, after re-validating the job's stored tenant (SY-01…03).
  */
 
-export type TenantContextSource = 'internal-harness' | 'verified-membership' | 'system-job';
+export type TenantContextSource =
+  'internal-harness' | 'verified-membership' | 'system-job' | 'invitation-token';
 
 declare const tenantContextBrand: unique symbol;
 

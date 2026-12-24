@@ -80,7 +80,7 @@ export interface MembershipsTable {
   id: Generated<string>;
   identity_id: string;
   status: Generated<MembershipStatus>;
-  // `privileged` (interim, P0.4) is no longer read or written since 0006; dropped in P0.5c.
+  version: Generated<number>;
   created_at: Generated<Date>;
   updated_at: Generated<Date>;
 }
@@ -248,6 +248,48 @@ export interface RoleAssignmentsTable {
   created_by: string | null;
 }
 
+/** EXPIRED is derived: an INVITED row past `expires_at` (0008). */
+export type InvitationStatus = 'INVITED' | 'ACCEPTED' | 'REVOKED';
+
+export interface InvitationsTable {
+  tenant_id: Generated<string>;
+  id: Generated<string>;
+  email: string;
+  message: string | null;
+  status: Generated<InvitationStatus>;
+  /** SHA-256 of the token in the latest email; null until that email is being sent. */
+  token_digest: Nullable<Buffer>;
+  expires_at: Date;
+  send_no: Generated<number>;
+  last_sent_at: Nullable<Date>;
+  invited_by: string;
+  accepted_by: Nullable<string>;
+  accepted_at: Nullable<Date>;
+  version: Generated<number>;
+  created_at: Generated<Date>;
+  updated_at: Generated<Date>;
+}
+
+export interface InvitationRolesTable {
+  tenant_id: Generated<string>;
+  id: Generated<string>;
+  invitation_id: string;
+  role_code: RoleCode;
+  scope_level: ScopeLevelCode;
+  company_id: string | null;
+  branch_id: string | null;
+  warehouse_id: string | null;
+}
+
+/** One row per tenant, created on first use; no row means the defaults. */
+export interface TenantSecuritySettingsTable {
+  tenant_id: Generated<string>;
+  mfa_required_all: Generated<boolean>;
+  version: Generated<number>;
+  created_at: Generated<Date>;
+  updated_at: Generated<Date>;
+}
+
 export interface Database {
   'tenancy.tenants': TenantsTable;
   'kernel.idempotency_records': IdempotencyRecordsTable;
@@ -267,4 +309,7 @@ export interface Database {
   'tenancy.numbering_settings': NumberingSettingsTable;
   'tenancy.document_prefixes': DocumentPrefixesTable;
   'iam.role_assignments': RoleAssignmentsTable;
+  'iam.invitations': InvitationsTable;
+  'iam.invitation_roles': InvitationRolesTable;
+  'tenancy.tenant_security_settings': TenantSecuritySettingsTable;
 }
