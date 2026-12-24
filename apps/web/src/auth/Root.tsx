@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { App, LanguageSwitch, type Page } from '../App';
 import { isLanguage, rememberLanguage } from '../i18n';
+import { PlatformConsole } from '../platform/PlatformConsole';
 import {
   api,
   loadSession,
@@ -23,6 +24,7 @@ const tokenOf = (kind: 'invitation' | 'password-reset') =>
 /**
  * Authentication gate. The server-side session decides what is shown:
  *   no session → sign-in; MFA_PENDING → code; enrollment states → enrollment;
+ *   AUTHENTICATED platform operator → platform console;
  *   AUTHENTICATED without a selected tenant → tenant choice; otherwise the application shell.
  * The SPA never decides access on its own: every screen's data comes from the API, which
  * enforces the same rules.
@@ -188,6 +190,18 @@ export function Root() {
           void reload();
         }}
         onCancel={() => (session.state === 'AUTHENTICATED' ? setView('shell') : void signOut())}
+      />
+    );
+  }
+  if (session.platformRole) {
+    return (
+      <PlatformConsole
+        session={session}
+        onSignOut={() => void signOut()}
+        onEnroll={() => setView('enroll')}
+        onCodes={setCodes}
+        onSessionChanged={() => void reload()}
+        onLanguage={onLanguage}
       />
     );
   }

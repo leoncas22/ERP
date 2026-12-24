@@ -34,6 +34,16 @@ describe('API client', () => {
     }
   });
 
+  it('announces that the organization was suspended meanwhile (UX-SEC-04)', async () => {
+    const events: string[] = [];
+    vi.stubGlobal('dispatchEvent', (e: Event) => events.push(e.type));
+    mockFetch(() => json(403, { error: { code: 'TENANT_SUSPENDED', message: 'Suspended.' } }));
+    await expect(api('PATCH', '/api/v1/org/companies/x', {})).rejects.toMatchObject({
+      code: 'TENANT_SUSPENDED',
+    });
+    expect(events).toEqual([SESSION_STATE_EVENT]);
+  });
+
   it('announces that the session needs an MFA step now (role granted mid-session)', async () => {
     const events: string[] = [];
     vi.stubGlobal('dispatchEvent', (e: Event) => events.push(e.type));

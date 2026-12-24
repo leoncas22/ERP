@@ -3,7 +3,16 @@ import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { api, ApiError, type SessionInfo } from '../auth/client';
 import { ErrorBanner } from '../auth/ui';
-import { btn, btnPrimary, ErrorDetails, Panel, Tabs, Tag } from '../components';
+import {
+  btn,
+  btnPrimary,
+  ErrorDetails,
+  Panel,
+  Tabs,
+  Tag,
+  useReadOnly,
+  Writable,
+} from '../components';
 import {
   type Branch,
   byStatusThenCode,
@@ -61,6 +70,7 @@ export function ManagePage(props: { session: SessionInfo; canNumbering: boolean 
   const [companies, setCompanies] = useState<Company[] | null>(null);
   const [companyId, setCompanyId] = useState<string>('');
   const [tab, setTab] = useState<Tab>('company');
+  const readOnly = useReadOnly();
   const [creatingCompany, setCreatingCompany] = useState(false);
   const [error, setError] = useState<unknown>(null);
 
@@ -137,6 +147,7 @@ export function ManagePage(props: { session: SessionInfo; canNumbering: boolean 
           <button
             type="button"
             className={btn}
+            disabled={readOnly}
             data-testid="new-company"
             onClick={() => setCreatingCompany(true)}
           >
@@ -194,7 +205,11 @@ export function ManagePage(props: { session: SessionInfo; canNumbering: boolean 
                 extraBody={{ companyId: company.id }}
               />
             )}
-            {tab === 'numbering' && <NumberingTab company={company} />}
+            {tab === 'numbering' && (
+              <Writable>
+                <NumberingTab company={company} />
+              </Writable>
+            )}
           </div>
         </>
       )}
@@ -427,6 +442,7 @@ function UnitForm<K extends UnitKind>(props: {
   const specs = props.unit ? props.specs.filter((s) => !s.createOnly) : props.specs;
   const [values, setValues] = useState<Values>(() => initialValues(specs, props.unit));
   const [key] = useState(newIdempotencyKey);
+  const readOnly = useReadOnly();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const fieldErr = (f: string) =>
@@ -470,7 +486,7 @@ function UnitForm<K extends UnitKind>(props: {
       </div>
       <ErrorDetails error={error} known={specs.map((s) => s.key)} />
       <div className="flex flex-wrap gap-2">
-        <button type="submit" className={btnPrimary} disabled={busy} data-testid="save">
+        <button type="submit" className={btnPrimary} disabled={busy || readOnly} data-testid="save">
           {busy ? t('auth.working') : t('manage.save')}
         </button>
         <button type="button" className={btn} onClick={props.onCancel}>
@@ -489,6 +505,7 @@ function StatusButton(props: {
   onError: (e: unknown) => void;
 }) {
   const { t } = useTranslation();
+  const readOnly = useReadOnly();
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const deactivate = props.unit.status === 'ACTIVE';
@@ -497,6 +514,7 @@ function StatusButton(props: {
       <button
         type="button"
         className={btn}
+        disabled={readOnly}
         data-testid="toggle-status"
         onClick={() => setConfirming(true)}
       >
@@ -514,7 +532,7 @@ function StatusButton(props: {
       <button
         type="button"
         className={btnPrimary}
-        disabled={busy}
+        disabled={busy || readOnly}
         data-testid="confirm-status"
         onClick={() => {
           setBusy(true);
@@ -559,6 +577,7 @@ interface ListConfig<K extends UnitKind> {
 function UnitsTab<K extends UnitKind>(props: ListConfig<K>) {
   const { t } = useTranslation();
   const [items, setItems] = useState<UnitOf[K][] | null>(null);
+  const readOnly = useReadOnly();
   /** The unit being edited (its id), 'new' for the create form, or null. */
   const [editing, setEditing] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
@@ -593,6 +612,7 @@ function UnitsTab<K extends UnitKind>(props: ListConfig<K>) {
           <button
             type="button"
             className={btn}
+            disabled={readOnly}
             data-testid="new-unit"
             onClick={() => {
               setError(null);
@@ -649,6 +669,7 @@ function UnitsTab<K extends UnitKind>(props: ListConfig<K>) {
                       <button
                         type="button"
                         className={btn}
+                        disabled={readOnly}
                         data-testid="edit-unit"
                         onClick={() => {
                           setError(null);
@@ -776,6 +797,7 @@ function WarehousesTab({ company }: { company: Company }) {
 function CompanyTab(props: { company: Company; onChanged: () => void }) {
   const { t } = useTranslation();
   const { company } = props;
+  const readOnly = useReadOnly();
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState<unknown>(null);
 
@@ -808,7 +830,12 @@ function CompanyTab(props: { company: Company; onChanged: () => void }) {
             <ErrorDetails error={error} />
             <div className="flex flex-wrap gap-2">
               {company.status === 'ACTIVE' && (
-                <button type="button" className={btn} onClick={() => setEditing(true)}>
+                <button
+                  type="button"
+                  className={btn}
+                  disabled={readOnly}
+                  onClick={() => setEditing(true)}
+                >
                   {t('manage.edit')}
                 </button>
               )}
@@ -825,7 +852,9 @@ function CompanyTab(props: { company: Company; onChanged: () => void }) {
           </div>
         )}
       </Panel>
-      <SettingsForm company={company} />
+      <Writable>
+        <SettingsForm company={company} />
+      </Writable>
     </div>
   );
 }

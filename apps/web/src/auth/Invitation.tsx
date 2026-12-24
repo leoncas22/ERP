@@ -10,6 +10,8 @@ export interface InvitationPreview {
   email: string;
   expiresAt: string;
   accountExists: boolean;
+  /** The name the inviter gave, if any; the person can change it. */
+  displayName: string | null;
 }
 
 /**
@@ -37,7 +39,11 @@ export function AcceptInvitation(props: {
   useEffect(() => {
     let active = true;
     api<InvitationPreview>('POST', '/api/v1/auth/invitations/preview', { token: props.token }).then(
-      (p) => active && setPreview(p),
+      (p) => {
+        if (!active) return;
+        setPreview(p);
+        setDisplayName(p.displayName ?? '');
+      },
       (e: unknown) => active && setLoadError(e),
     );
     return () => {

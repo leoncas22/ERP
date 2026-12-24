@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { getJson } from './api';
 import { api, type SessionInfo } from './auth/client';
 import { SecurityPage } from './auth/Security';
+import { ReadOnly } from './components';
 import { ManagePage } from './org/ManagePage';
 import { holds, type PermissionSummary } from './org/manage';
 import { OrganizationPage } from './org/OrganizationPage';
@@ -153,6 +154,7 @@ export function App(props: AppProps) {
     return () => window.removeEventListener('keydown', onKey);
   }, [menuOpen]);
 
+  const suspended = session.activeTenant?.status === 'SUSPENDED';
   const checking = snapshot.api.state === 'checking' || snapshot.database.state === 'checking';
   const duration = (u: 'd' | 'h' | 'm' | 's', value: number) =>
     t(`duration.${u}`, { value: formatNumber(value, COMPANY) });
@@ -259,117 +261,139 @@ export function App(props: AppProps) {
         <div className="border-b border-black/10 px-4 py-2 md:hidden">
           <TenantBadge session={session} onSwitch={props.onSwitchTenant} />
         </div>
+        {/* UX-SEC-04 */}
+        {suspended && (
+          <div
+            role="status"
+            data-testid="suspended-banner"
+            className="flex flex-wrap items-center gap-x-4 gap-y-1 bg-black px-4 py-3 text-sm text-white md:px-10"
+          >
+            <span className="font-semibold">{t('tenant.suspended')}</span>
+            <button
+              type="button"
+              className="underline underline-offset-4 hover:no-underline"
+              onClick={props.onSessionChanged}
+            >
+              {t('tenant.checkAgain')}
+            </button>
+          </div>
+        )}
 
         <main id="main" className="flex-1 px-4 py-6 md:px-10 md:py-10" tabIndex={-1}>
-          {page === 'security' ? (
-            <SecurityPage
-              session={session}
-              onEnroll={props.onEnroll}
-              onCodes={props.onCodes}
-              onChanged={props.onSessionChanged}
-            />
-          ) : page === 'organization' ? (
-            <OrganizationPage session={session} />
-          ) : page === 'users' ? (
-            <UsersPage
-              key={session.activeTenant?.tenantId}
-              session={session}
-              isOwner={holds(perms, 'tenant.owner.manage')}
-            />
-          ) : page === 'setup' ? (
-            <ManagePage session={session} canNumbering={holds(perms, 'tenant.numbering.manage')} />
-          ) : (
-            <div className="mx-auto max-w-4xl">
-              <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">
-                {t('status.title')}
-              </h1>
-              <p className="mt-2 text-sm text-black/60">{t('status.subtitle')}</p>
+          <ReadOnly value={suspended}>
+            {page === 'security' ? (
+              <SecurityPage
+                session={session}
+                onEnroll={props.onEnroll}
+                onCodes={props.onCodes}
+                onChanged={props.onSessionChanged}
+              />
+            ) : page === 'organization' ? (
+              <OrganizationPage session={session} />
+            ) : page === 'users' ? (
+              <UsersPage
+                key={session.activeTenant?.tenantId}
+                session={session}
+                isOwner={holds(perms, 'tenant.owner.manage')}
+              />
+            ) : page === 'setup' ? (
+              <ManagePage
+                session={session}
+                canNumbering={holds(perms, 'tenant.numbering.manage')}
+              />
+            ) : (
+              <div className="mx-auto max-w-4xl">
+                <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">
+                  {t('status.title')}
+                </h1>
+                <p className="mt-2 text-sm text-black/60">{t('status.subtitle')}</p>
 
-              <div
-                role="note"
-                className="mt-6 rounded border border-black/15 bg-black/[0.03] px-4 py-3 text-sm text-black/80"
-              >
-                {t('status.notice')}
+                <div
+                  role="note"
+                  className="mt-6 rounded border border-black/15 bg-black/[0.03] px-4 py-3 text-sm text-black/80"
+                >
+                  {t('status.notice')}
+                </div>
+
+                <section aria-labelledby="checks-heading" className="mt-8">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <h2 id="checks-heading" className="text-lg font-semibold">
+                      {t('status.checksHeading')}
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={() => void refresh()}
+                      disabled={checking}
+                      className="rounded bg-black px-4 py-2 text-sm font-medium text-white hover:bg-black/80 disabled:cursor-wait disabled:bg-black/40"
+                    >
+                      {checking ? t('status.checking') : t('status.refresh')}
+                    </button>
+                  </div>
+
+                  <div className="mt-4 grid gap-4 sm:grid-cols-2" aria-live="polite">
+                    <StatusCard
+                      testId="api-status"
+                      title={t('status.api')}
+                      state={snapshot.api.state}
+                      upLabel={t('status.operational')}
+                      details={
+                        snapshot.api.state === 'up'
+                          ? [
+                              [t('status.version'), snapshot.api.version ?? '—'],
+                              [
+                                t('status.uptime'),
+                                snapshot.api.uptimeSeconds === undefined
+                                  ? '—'
+                                  : formatUptime(snapshot.api.uptimeSeconds, duration),
+                              ],
+                            ]
+                          : []
+                      }
+                    />
+                    <StatusCard
+                      testId="db-status"
+                      title={t('status.database')}
+                      state={snapshot.database.state}
+                      upLabel={t('status.connected')}
+                      details={
+                        snapshot.database.state === 'up'
+                          ? [
+                              [
+                                t('status.responseTime'),
+                                snapshot.database.latencyMs === undefined
+                                  ? '—'
+                                  : t('status.milliseconds', {
+                                      value: formatNumber(snapshot.database.latencyMs, COMPANY),
+                                    }),
+                              ],
+                            ]
+                          : []
+                      }
+                    />
+                  </div>
+
+                  <p className="mt-4 text-xs text-black/60" data-testid="last-checked">
+                    {snapshot.checkedAt
+                      ? t('status.lastChecked', { time: formatTime(snapshot.checkedAt, COMPANY) })
+                      : t('status.checkingServices')}
+                  </p>
+                  <p className="mt-1 text-xs text-black/60">
+                    {t('status.companyContext', {
+                      locale: COMPANY.locale,
+                      timeZone: COMPANY.timeZone,
+                    })}
+                  </p>
+                </section>
               </div>
-
-              <section aria-labelledby="checks-heading" className="mt-8">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <h2 id="checks-heading" className="text-lg font-semibold">
-                    {t('status.checksHeading')}
-                  </h2>
-                  <button
-                    type="button"
-                    onClick={() => void refresh()}
-                    disabled={checking}
-                    className="rounded bg-black px-4 py-2 text-sm font-medium text-white hover:bg-black/80 disabled:cursor-wait disabled:bg-black/40"
-                  >
-                    {checking ? t('status.checking') : t('status.refresh')}
-                  </button>
-                </div>
-
-                <div className="mt-4 grid gap-4 sm:grid-cols-2" aria-live="polite">
-                  <StatusCard
-                    testId="api-status"
-                    title={t('status.api')}
-                    state={snapshot.api.state}
-                    upLabel={t('status.operational')}
-                    details={
-                      snapshot.api.state === 'up'
-                        ? [
-                            [t('status.version'), snapshot.api.version ?? '—'],
-                            [
-                              t('status.uptime'),
-                              snapshot.api.uptimeSeconds === undefined
-                                ? '—'
-                                : formatUptime(snapshot.api.uptimeSeconds, duration),
-                            ],
-                          ]
-                        : []
-                    }
-                  />
-                  <StatusCard
-                    testId="db-status"
-                    title={t('status.database')}
-                    state={snapshot.database.state}
-                    upLabel={t('status.connected')}
-                    details={
-                      snapshot.database.state === 'up'
-                        ? [
-                            [
-                              t('status.responseTime'),
-                              snapshot.database.latencyMs === undefined
-                                ? '—'
-                                : t('status.milliseconds', {
-                                    value: formatNumber(snapshot.database.latencyMs, COMPANY),
-                                  }),
-                            ],
-                          ]
-                        : []
-                    }
-                  />
-                </div>
-
-                <p className="mt-4 text-xs text-black/60" data-testid="last-checked">
-                  {snapshot.checkedAt
-                    ? t('status.lastChecked', { time: formatTime(snapshot.checkedAt, COMPANY) })
-                    : t('status.checkingServices')}
-                </p>
-                <p className="mt-1 text-xs text-black/60">
-                  {t('status.companyContext', {
-                    locale: COMPANY.locale,
-                    timeZone: COMPANY.timeZone,
-                  })}
-                </p>
-              </section>
-            </div>
-          )}
+            )}
+          </ReadOnly>
         </main>
       </div>
     </div>
   );
 }
 
-function Brand() {
+export function Brand() {
   return (
     <span className="flex items-center gap-2 text-base font-bold tracking-[0.18em]">
       <span aria-hidden="true" className="inline-block size-5 rounded-sm bg-white" />

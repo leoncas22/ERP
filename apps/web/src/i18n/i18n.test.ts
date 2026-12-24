@@ -13,6 +13,7 @@ const SAME_IN_BOTH = new Set([
   'status.api',
   'auth.email',
   'manage.status',
+  'platform.fields.status',
 ]);
 
 const valueAt = (tree: object, key: string) =>

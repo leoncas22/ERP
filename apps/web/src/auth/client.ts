@@ -25,6 +25,8 @@ export interface SessionInfo {
   mfa: { enrolled: boolean; required: boolean; recoveryCodesRemaining: number | null };
   memberships: Membership[];
   activeTenant: Membership | null;
+  /** Set for platform operators, who work in the platform console and in no tenant. */
+  platformRole: 'PSA' | null;
   expiresAt: string;
 }
 
@@ -56,11 +58,12 @@ export function setApiLanguage(lang: string): void {
 export const SIGNED_OUT_EVENT = 'stockwise:signed-out';
 
 /**
- * Dispatched when the API answers that the session now needs an MFA step, e.g. after the user
- * became an Administrator: the gate reloads the session and shows that step.
+ * Dispatched when an answer shows that the session changed: it now needs an MFA step, e.g.
+ * after the user became an Administrator, or the organization was suspended. The gate reloads
+ * the session and shows what applies.
  */
 export const SESSION_STATE_EVENT = 'stockwise:session-state';
-const STATE_CODES = new Set(['MFA_REQUIRED', 'MFA_ENROLLMENT_REQUIRED']);
+const STATE_CODES = new Set(['MFA_REQUIRED', 'MFA_ENROLLMENT_REQUIRED', 'TENANT_SUSPENDED']);
 
 let refreshing: Promise<boolean> | null = null;
 

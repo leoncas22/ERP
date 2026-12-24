@@ -1,18 +1,23 @@
-import {
-  type FormEvent,
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useId,
-  useMemo,
-  useState,
-} from 'react';
+import { type FormEvent, useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, ApiError, type SessionInfo } from '../auth/client';
 import { Field } from '../auth/ui';
-import { btn, btnPrimary, ErrorDetails, Panel, Tabs, Tag } from '../components';
-import { DEFAULT_COMPANY_CONTEXT, formatDateTime } from '../i18n/format';
-import { newIdempotencyKey, type Page } from '../org/manage';
+import {
+  btn,
+  btnPrimary,
+  ConfirmButton,
+  ErrorDetails,
+  List,
+  Panel,
+  selectClass,
+  Tabs,
+  Tag,
+  useList,
+  useReadOnly,
+  when,
+  Writable,
+} from '../components';
+import { newIdempotencyKey } from '../org/manage';
 import { type OrgUnits, ROLE_CODES, type RoleCode, scopeUnit } from '../org/model';
 import {
   adjustRow,
@@ -38,8 +43,6 @@ import {
 
 const TABS = ['members', 'invitations', 'security'] as const;
 type Tab = (typeof TABS)[number];
-
-const when = (iso: string) => formatDateTime(new Date(iso), DEFAULT_COMPANY_CONTEXT);
 
 export function UsersPage(props: { session: SessionInfo; isOwner: boolean }) {
   const { t } = useTranslation();
@@ -92,77 +95,6 @@ export function UsersPage(props: { session: SessionInfo; isOwner: boolean }) {
 
 // ---- Shared pieces ---------------------------------------------------------------------------
 
-/** A cursor-paginated list: first page on mount and on `reload`, further pages on demand. */
-function useList<T extends { id: string }>(path: string) {
-  const [items, setItems] = useState<T[] | null>(null);
-  const [cursor, setCursor] = useState<string | null>(null);
-  const [error, setError] = useState<unknown>(null);
-  const [round, setRound] = useState(0);
-
-  useEffect(() => {
-    let active = true;
-    api<Page<T>>('GET', path).then(
-      (p) => {
-        if (!active) return;
-        setItems(p.items);
-        setCursor(p.nextCursor);
-        setError(null);
-      },
-      (e: unknown) => active && setError(e),
-    );
-    return () => {
-      active = false;
-    };
-  }, [path, round]);
-
-  const more = async () => {
-    if (!cursor) return;
-    try {
-      const sep = path.includes('?') ? '&' : '?';
-      const p = await api<Page<T>>('GET', `${path}${sep}cursor=${encodeURIComponent(cursor)}`);
-      setItems((old) => [...(old ?? []), ...p.items]);
-      setCursor(p.nextCursor);
-    } catch (e) {
-      setError(e);
-    }
-  };
-  /** Shows the changed row at once, without losing the pages already loaded. */
-  const replace = (item: T) =>
-    setItems((old) => old?.map((x) => (x.id === item.id ? item : x)) ?? null);
-  const reload = useCallback(() => setRound((n) => n + 1), []);
-  return { items, error, hasMore: cursor !== null, more, replace, reload };
-}
-
-function List<T extends { id: string }>(props: {
-  list: ReturnType<typeof useList<T>>;
-  testId: string;
-  children: (item: T) => ReactNode;
-}) {
-  const { t } = useTranslation();
-  const { items, error, hasMore, more } = props.list;
-  return (
-    <>
-      <ErrorDetails error={error} />
-      {items === null && error === null && (
-        <p className="text-sm text-black/60" aria-live="polite">
-          {t('auth.working')}
-        </p>
-      )}
-      {items?.length === 0 && <p className="text-sm text-black/60">{t('users.empty')}</p>}
-      {items && items.length > 0 && (
-        <ul className="divide-y divide-black/10" data-testid={props.testId}>
-          {items.map(props.children)}
-        </ul>
-      )}
-      {hasMore && (
-        <button type="button" className={`${btn} mt-3`} onClick={() => void more()}>
-          {t('users.loadMore')}
-        </button>
-      )}
-    </>
-  );
-}
-
 function RoleList(props: { roles: ScopedRole[]; units: OrgUnits }) {
   const { t } = useTranslation();
   if (props.roles.length === 0)
@@ -179,9 +111,6 @@ function RoleList(props: { roles: ScopedRole[]; units: OrgUnits }) {
     </ul>
   );
 }
-
-const selectClass =
-  'mt-1 block w-full min-w-0 rounded border border-black/30 bg-white px-2 py-2 text-sm';
 
 /**
  * Edits a list of roles with their scope. Owner is offered to Owners only; with `keepsAdmin`
@@ -291,60 +220,6 @@ function RoleEditor(props: {
   );
 }
 
-/** A button that asks once more before it acts; the answer row can hold an extra input. */
-function ConfirmButton(props: {
-  label: string;
-  question: string;
-  testId: string;
-  run: () => Promise<void>;
-  children?: ReactNode;
-}) {
-  const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
-  if (!open) {
-    return (
-      <button
-        type="button"
-        className={btn}
-        data-testid={props.testId}
-        onClick={() => setOpen(true)}
-      >
-        {props.label}
-      </button>
-    );
-  }
-  return (
-    <form
-      className="w-full space-y-3 rounded border border-black/30 p-3"
-      noValidate
-      onSubmit={(e) => {
-        e.preventDefault();
-        setBusy(true);
-        void props.run().finally(() => {
-          setBusy(false);
-        });
-      }}
-    >
-      <p className="text-sm font-medium">{props.question}</p>
-      {props.children}
-      <div className="flex gap-2">
-        <button
-          type="submit"
-          className={btnPrimary}
-          disabled={busy}
-          data-testid={`${props.testId}-confirm`}
-        >
-          {t('manage.confirm')}
-        </button>
-        <button type="button" className={btn} onClick={() => setOpen(false)}>
-          {t('manage.cancel')}
-        </button>
-      </div>
-    </form>
-  );
-}
-
 // ---- Members ---------------------------------------------------------------------------------
 
 function MembersTab(props: { units: OrgUnits; isOwner: boolean }) {
@@ -371,6 +246,7 @@ function MemberRow(props: {
   const { t } = useTranslation();
   const { member: m, units, isOwner } = props;
   const can = memberActions(m, isOwner);
+  const readOnly = useReadOnly();
   const [rows, setRows] = useState<RoleRow[] | null>(null);
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
@@ -406,6 +282,7 @@ function MemberRow(props: {
             <button
               type="button"
               className={btn}
+              disabled={readOnly}
               data-testid="edit-roles"
               onClick={() => setRows(m.roles.map(toRow))}
             >
@@ -455,7 +332,12 @@ function MemberRow(props: {
             keepsAdmin={can.keepsAdmin}
           />
           <div className="flex gap-2">
-            <button type="submit" className={btnPrimary} disabled={busy} data-testid="save-roles">
+            <button
+              type="submit"
+              className={btnPrimary}
+              disabled={busy || readOnly}
+              data-testid="save-roles"
+            >
               {busy ? t('auth.working') : t('users.saveRoles')}
             </button>
             <button type="button" className={btn} onClick={() => setRows(null)}>
@@ -480,16 +362,18 @@ function InvitationsTab(props: { units: OrgUnits; isOwner: boolean }) {
   return (
     <div className="space-y-6">
       <Panel title={t('users.inviteTitle')} testId="invite-panel">
-        <InviteForm
-          key={formKey}
-          {...props}
-          onSent={(inv) => {
-            setSentTo(inv.email);
-            setFormKey((k) => k + 1);
-            setStatus('INVITED');
-            list.reload();
-          }}
-        />
+        <Writable>
+          <InviteForm
+            key={formKey}
+            {...props}
+            onSent={(inv) => {
+              setSentTo(inv.email);
+              setFormKey((k) => k + 1);
+              setStatus('INVITED');
+              list.reload();
+            }}
+          />
+        </Writable>
         {sentTo && (
           <p role="status" className="mt-3 text-sm font-semibold" data-testid="invite-sent">
             {t('users.inviteSent', { email: sentTo })}
@@ -718,35 +602,37 @@ function SecurityTab() {
       <ErrorDetails error={error} />
       {current && (
         <form className="space-y-4" onSubmit={(e) => void submit(e)}>
-          <label className="flex items-start gap-3 text-sm">
-            <input
-              type="checkbox"
-              className="mt-0.5 size-4 accent-black"
-              data-testid="mfa-for-all"
-              checked={required}
-              onChange={(e) => {
-                setSaved(false);
-                setRequired(e.target.checked);
-              }}
-            />
-            <span>
-              <span className="font-medium">{t('users.mfaForAll')}</span>
-              <span className="mt-1 block text-xs text-black/60">{t('users.mfaForAllHint')}</span>
-            </span>
-          </label>
-          {saved && (
-            <p role="status" className="text-sm font-semibold">
-              {t('manage.saved')}
-            </p>
-          )}
-          <button
-            type="submit"
-            className={btnPrimary}
-            disabled={busy || required === current.mfaRequiredForAll}
-            data-testid="save-security"
-          >
-            {busy ? t('auth.working') : t('manage.save')}
-          </button>
+          <Writable>
+            <label className="flex items-start gap-3 text-sm">
+              <input
+                type="checkbox"
+                className="mt-0.5 size-4 accent-black"
+                data-testid="mfa-for-all"
+                checked={required}
+                onChange={(e) => {
+                  setSaved(false);
+                  setRequired(e.target.checked);
+                }}
+              />
+              <span>
+                <span className="font-medium">{t('users.mfaForAll')}</span>
+                <span className="mt-1 block text-xs text-black/60">{t('users.mfaForAllHint')}</span>
+              </span>
+            </label>
+            {saved && (
+              <p role="status" className="text-sm font-semibold">
+                {t('manage.saved')}
+              </p>
+            )}
+            <button
+              type="submit"
+              className={btnPrimary}
+              disabled={busy || required === current.mfaRequiredForAll}
+              data-testid="save-security"
+            >
+              {busy ? t('auth.working') : t('manage.save')}
+            </button>
+          </Writable>
         </form>
       )}
     </Panel>
