@@ -38,14 +38,17 @@ export async function createTestDatabase(
 ): Promise<{ db: IntegrationDb; drop: () => Promise<void> }> {
   const database = `stockwise_it_${randomBytes(4).toString('hex')}`;
   const server = connect(serverUrl);
-  await sql.raw(`create database ${database}`).execute(server);
-
   const url = new URL(serverUrl);
   url.pathname = `/${database}`;
   const adminUrl = url.toString();
-  const admin = connect(adminUrl);
-  await bootstrapDatabase(admin, database, passwords);
-  await admin.destroy();
+  // Suites run in parallel and the bootstrap alters the shared roles: one at a time.
+  await server.connection().execute(async (conn) => {
+    await sql`select pg_advisory_lock(hashtext('stockwise-test-bootstrap'))`.execute(conn);
+    await sql.raw(`create database ${database}`).execute(conn);
+    const admin = connect(adminUrl);
+    await bootstrapDatabase(admin, database, passwords).finally(() => admin.destroy());
+    await sql`select pg_advisory_unlock(hashtext('stockwise-test-bootstrap'))`.execute(conn);
+  });
 
   const ownerUrl = urlForRole(adminUrl, ROLES.owner, passwords.owner);
   const owner = connect(ownerUrl);
