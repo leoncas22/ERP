@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { Writable } from 'node:stream';
 import type { LightMyRequestResponse } from 'fastify';
 import { Kysely, PostgresDialect, sql } from 'kysely';
@@ -9,13 +9,14 @@ import { withIdentityTransaction } from '../src/db/identity-context.js';
 import { JOB_SCHEMA } from '../src/db/job-schema.js';
 import type { Database } from '../src/db/schema.js';
 import { hashToken, newOpaqueToken, parseKeyring } from '../src/iam/crypto.js';
+import { identityEmail } from '../src/iam/identity-mail.js';
 import { ownersSecurityNotice } from '../src/iam/notification-job.js';
 import type { TenantRole } from '../src/iam/permissions.js';
 import { createMemoryLimiter } from '../src/iam/rate-limit.js';
 import type { ScopeRef } from '../src/iam/role-assignments.js';
 import { AuthService } from '../src/iam/service.js';
 import { totpCodeAt } from '../src/iam/totp.js';
-import { enqueueForOwnTenant } from '../src/jobs/enqueue.js';
+import { enqueueForOwnTenant, enqueueSystemJob } from '../src/jobs/enqueue.js';
 import { PRODUCTION_JOBS } from '../src/jobs/registry.js';
 import { provisionTenant } from '../src/tenancy/tenant-registry.js';
 import { Browser, errorCode, setCookies, TEST_ORIGIN } from './support/browser.js';
@@ -50,6 +51,7 @@ describe.skipIf(!it_db)('password reset and security emails (real PostgreSQL and
   let clockOffset = 0;
   const now = () => new Date(Date.now() + clockOffset);
   const statements: string[] = [];
+  const limiter = createMemoryLimiter();
   const logs: string[] = [];
   const stream = new Writable({
     write(chunk: Buffer, _e, cb) {
@@ -132,7 +134,7 @@ describe.skipIf(!it_db)('password reset and security emails (real PostgreSQL and
       auth: {
         service: new AuthService({
           db: runtime,
-          limiter: createMemoryLimiter(),
+          limiter,
           keyring: parseKeyring(`k1:${randomBytes(32).toString('base64')}`, 'k1'),
           now,
         }),
@@ -258,6 +260,10 @@ describe.skipIf(!it_db)('password reset and security emails (real PostgreSQL and
       expect((await ask(person.email)).statusCode).toBe(204);
       await box.work();
       expect(box.to(person.email)).toHaveLength(sent);
+      // The silent limit names no waiting time, so its window is read from the limiter.
+      const { retryAfterMs } = await limiter.check('passwordResetAccount', person.email);
+      expect(retryAfterMs).toBeGreaterThan(55 * 60_000);
+      expect(retryAfterMs).toBeLessThanOrEqual(60 * 60_000);
     });
 
     it('twenty requests per IP and hour, then 429, without using up the address limit (d-4)', async () => {
@@ -273,6 +279,7 @@ describe.skipIf(!it_db)('password reset and security emails (real PostgreSQL and
         expect(r.statusCode).toBe(429);
         expect(errorCode(r)).toBe('RATE_LIMITED');
         expect(Number(r.headers['retry-after'])).toBeGreaterThan(3000);
+        expect(Number(r.headers['retry-after'])).toBeLessThanOrEqual(3600);
       }
       expect(await link(person.email)).toHaveLength(43);
     });
@@ -343,6 +350,7 @@ describe.skipIf(!it_db)('password reset and security emails (real PostgreSQL and
       const expired = await link(person.email);
       clockOffset = 30 * 60_000 + 1000;
       answers.push(await complete(expired));
+      answers.push(await complete(expired, 'short')); // not 422: the link is looked at first
       clockOffset = 0;
       answers.push(await complete(newOpaqueToken()), await complete('short'));
       for (const r of answers) {
@@ -400,6 +408,40 @@ describe.skipIf(!it_db)('password reset and security emails (real PostgreSQL and
       ]);
     });
 
+    it('of several waiting requests only the newest is sent; a repeated job for a used link sends nothing', async () => {
+      const person = await p.member(A.id);
+      await ask(person.email);
+      const [older] = await rows(person.email);
+      await ask(person.email);
+      await box.work();
+      expect(box.to(person.email)).toHaveLength(1);
+      const [sent, ...others] = await rows(person.email);
+      expect(others).toEqual([]);
+      expect(sent!.id).not.toBe(older!.id);
+
+      // As when the worker stopped after sending and the link was used before the retry.
+      const token = box.token(box.to(person.email)[0], 'password-reset');
+      expect((await complete(token)).statusCode).toBe(204);
+      const { jobId } = await runtime
+        .transaction()
+        .execute((tx) =>
+          enqueueSystemJob(
+            tx,
+            identityEmail,
+            { kind: 'password_reset', requestId: sent!.id },
+            { correlationId: randomUUID() },
+          ),
+        );
+      await box.work();
+      expect(subjects(person.email)).toEqual([
+        'Reset your STOCKWISE password',
+        'Your password was reset',
+      ]);
+      const left = await sql`
+        select id from ${sql.id(JOB_SCHEMA)}.jobs where id = ${jobId}`.execute(admin);
+      expect(left.rows).toEqual([]); // finished, not waiting for another attempt
+    });
+
     it('a sign-in that checked the old password during the reset leaves no session', async () => {
       const person = await p.member(A.id);
       let attempt: Promise<LightMyRequestResponse> | undefined;
@@ -428,6 +470,31 @@ describe.skipIf(!it_db)('password reset and security emails (real PostgreSQL and
       expect((await signIn(person.email, TEST_PASSWORD)).statusCode).toBe(200);
     });
 
+    it('a reset and a password change both move the time that an overlapping sign-in compares', async () => {
+      const person = await p.member(A.id);
+      const changedAt = async () =>
+        (
+          await admin
+            .selectFrom('iam.identities')
+            .select('password_changed_at')
+            .where('id', '=', person.identityId)
+            .executeTakeFirstOrThrow()
+        ).password_changed_at.getTime();
+      const start = await changedAt();
+      expect((await complete(await link(person.email))).statusCode).toBe(204);
+      const afterReset = await changedAt();
+      expect(afterReset).toBeGreaterThan(start);
+
+      const b = browser();
+      expect((await signIn(person.email, NEW_PASSWORD, b)).statusCode).toBe(200);
+      const r = await b.post('/api/v1/auth/password', {
+        currentPassword: NEW_PASSWORD,
+        newPassword: `${NEW_PASSWORD} two`,
+      });
+      expect(r.statusCode, r.body).toBeLessThan(300);
+      expect(await changedAt()).toBeGreaterThan(afterReset);
+    });
+
     it('a link dies when the address of the account changes', async () => {
       const person = await p.member(A.id);
       const token = await link(person.email);
@@ -448,21 +515,36 @@ describe.skipIf(!it_db)('password reset and security emails (real PostgreSQL and
         .where('id', '=', person.identityId)
         .execute();
       expect((await complete(token)).statusCode).toBe(410);
+      expect((await complete(token, 'short')).statusCode).toBe(410);
     });
 
-    it('signs out another account in the same browser, and clears failed sign-ins', async () => {
+    it('signs out another account in the same browser', async () => {
       const [person, other] = [await p.member(A.id), await p.member(A.id)];
       const b = browser();
       expect((await signIn(other.email, TEST_PASSWORD, b)).statusCode).toBe(200);
-      const elsewhere = browser();
-      b.cloneTo(elsewhere);
-      for (let i = 0; i < 6; i++) await signIn(person.email, `${TEST_PASSWORD}x`, b);
-      expect((await signIn(person.email, `${TEST_PASSWORD}x`, b)).statusCode).toBe(429);
+      const copied = browser();
+      b.cloneTo(copied);
       const token = await link(person.email);
+      expect((await copied.get('/api/v1/tenant')).statusCode).toBe(200);
       expect((await complete(token, NEW_PASSWORD, b)).statusCode).toBe(204);
       expect((await b.get('/api/v1/auth/session')).json()).toEqual({ state: 'SIGNED_OUT' });
-      expect((await elsewhere.get('/api/v1/tenant')).statusCode).toBe(401);
+      expect((await copied.get('/api/v1/tenant')).statusCode).toBe(401); // ended on the server too
+    });
+
+    it('clears the failed sign-ins of the account, per IP and in total', async () => {
+      const person = await p.member(A.id);
+      const wrong = `${TEST_PASSWORD}x`;
+      const b = browser();
+      for (let i = 0; i < 20; i++) {
+        const r = await signIn(person.email, wrong, i < 5 ? b : browser());
+        expect(r.statusCode).toBe(401);
+      }
+      const elsewhere = browser();
+      expect((await signIn(person.email, wrong, b)).statusCode).toBe(429);
+      expect((await signIn(person.email, wrong, elsewhere)).statusCode).toBe(429);
+      expect((await complete(await link(person.email), NEW_PASSWORD, b)).statusCode).toBe(204);
       expect((await signIn(person.email, NEW_PASSWORD, b)).statusCode).toBe(200);
+      expect((await signIn(person.email, NEW_PASSWORD, elsewhere)).statusCode).toBe(200);
     });
 
     it('ten attempts per IP in 15 minutes, right or wrong (d-4)', async () => {
@@ -476,6 +558,7 @@ describe.skipIf(!it_db)('password reset and security emails (real PostgreSQL and
       const r = await complete(token, NEW_PASSWORD, b);
       expect(r.statusCode).toBe(429);
       expect(Number(r.headers['retry-after'])).toBeGreaterThan(600);
+      expect(Number(r.headers['retry-after'])).toBeLessThanOrEqual(900);
       expect((await complete(token)).statusCode).toBe(204);
     });
   });
@@ -647,6 +730,12 @@ describe.skipIf(!it_db)('password reset and security emails (real PostgreSQL and
       const o = await newTenant();
       const second = await p.member(o.id, owner, 'id');
       const ta = await p.member(o.id, admin_);
+      const [otherAdmin, former] = [await p.member(o.id, admin_), await p.member(o.id, owner)];
+      await admin
+        .updateTable('iam.memberships')
+        .set({ status: 'DISABLED' })
+        .where('id', '=', former.membershipId)
+        .execute();
       const { codes } = await withFactor(ta);
       await box.work();
       expect(box.to(o.owner.email)).toEqual([]);
@@ -663,6 +752,9 @@ describe.skipIf(!it_db)('password reset and security emails (real PostgreSQL and
         },
       ]);
       expect(subjects(second.email)).toEqual([`Pemberitahuan keamanan tentang pengguna ${o.name}`]);
+      // Not told: other Administrators and Owners who no longer belong to the tenant.
+      expect(subjects(otherAdmin.email)).toEqual([]);
+      expect(subjects(former.email)).toEqual([]);
       const audited = await p.asTenant(o.id, (tx) =>
         tx
           .selectFrom('audit.audit_events')
@@ -767,19 +859,30 @@ describe.skipIf(!it_db)('password reset and security emails (real PostgreSQL and
       expect(read.code).toBe(SQLSTATE.insufficientPrivilege);
     });
 
-    it('the table refuses a link without an account and a digest on a used link', async () => {
-      const insert = (v: { identity: string | null; used: boolean }) =>
-        pgFailure(
-          sql`insert into iam.password_reset_tokens (email, identity_id, token_digest, expires_at, used_at)
-              values ('x@example.test', ${v.identity}, ${randomBytes(32)}, now(), ${v.used ? new Date() : null})`.execute(
-            admin,
-          ),
-        );
+    it('the table refuses a link without an account, a digest on a used link and malformed values', async () => {
       const { identityId } = await p.member(A.id);
-      expect((await insert({ identity: null, used: false })).code).toBe(SQLSTATE.checkViolation);
-      expect((await insert({ identity: identityId, used: true })).code).toBe(
-        SQLSTATE.checkViolation,
-      );
+      const insert = (v: {
+        email?: string;
+        identity?: string | null;
+        digest?: number;
+        used?: boolean;
+      }) =>
+        sql`insert into iam.password_reset_tokens (email, identity_id, token_digest, expires_at, used_at)
+            values (${v.email ?? 'x@example.test'}, ${v.identity === undefined ? identityId : v.identity},
+              ${randomBytes(v.digest ?? 32)}, now(), ${v.used ? new Date() : null})`.execute(admin);
+      await insert({});
+      for (const bad of [
+        { identity: null },
+        { used: true },
+        { digest: 31 },
+        { email: 'X@example.test' },
+        { email: ' x@example.test' },
+        { email: `${'x'.repeat(250)}@example.test` },
+      ]) {
+        expect((await pgFailure(insert(bad))).code, JSON.stringify(bad)).toBe(
+          SQLSTATE.checkViolation,
+        );
+      }
     });
   });
 });
