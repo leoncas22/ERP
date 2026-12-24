@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | Document | 05 — Role & Permission Matrix |
-| Version | **1.1 — APPROVED** (Approved by PO 2026-12-16; v1.1 records the PO decisions on A-22…A-24, OI-05-1, OI-05-2 and stock-count variance posting) |
+| Version | **1.2 — APPROVED** (Approved by PO 2026-12-16; v1.1 records the PO decisions on A-22…A-24, OI-05-1, OI-05-2 and stock-count variance posting; **v1.2, PO change of 2026-12-24:** only an Owner can remove `TA` from another person, footnote ³) |
 | Date | 2026-12-16 |
 | Baseline | [PRD v1.2](02-prd.md) (approved) |
 | Related | [03 FRS](03-functional-requirements.md) · [04 User Stories](04-user-stories-acceptance-criteria.md) · [06 Workflows](06-business-process-workflows.md) · [Traceability](traceability-matrix.md) |
@@ -265,7 +265,7 @@ Columns: PSA · TO · TA · CM · PUR · WH · SAL · FIN · AUD · SYS (`AUDX` 
 | `tenant.data_export` | — | ● | ● | — | — | — | — | — | — | — |
 | `restricted_data.reveal` | — | ● | ● | — | — | — | — | ● | — | — |
 
-³ A Tenant Administrator cannot assign or remove `TO`, cannot assign `TA` to themselves, and cannot disable an Owner or another Administrator (only Owners can).
+³ A Tenant Administrator cannot assign or remove `TO`, cannot assign `TA` to themselves, cannot remove `TA` from another person, and cannot disable an Owner or another Administrator (only Owners can). *Removal of `TA`: PO change of 2026-12-24 (P0.5c note N-1).* A refused removal answers `403` and is recorded in the security audit trail; Owners are still told by email when `TA` is removed.
 ⁴ Path T only: subject must be single-tenant (no other ACTIVE/INVITED membership) and hold no administrative role anywhere (MFA-03). Otherwise blocked → Path P.
 
 ### 4.3 Master data

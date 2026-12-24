@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | Document | API specification: conventions, and the endpoint contracts of each implementation sub-step |
-| Version | 0.3 (P0.5c slice **awaiting PO approval** with the [P0.5c report](phase-reports/P0.5c-report.md), decisions API-13…API-19; conventions as built in P0.3–P0.4; P0.5a slice **approved** on 2026-12-22 with API-01…API-05, [strategy §8.6](delivery-phase-strategy.md); P0.5b slice **approved** on 2026-12-24 with API-06…API-12, [strategy §8.10](delivery-phase-strategy.md)) |
+| Version | 0.3 (conventions as built in P0.3–P0.4; P0.5a slice **approved** on 2026-12-22 with API-01…API-05, [strategy §8.6](delivery-phase-strategy.md); P0.5b slice **approved** on 2026-12-24 with API-06…API-12, [strategy §8.10](delivery-phase-strategy.md); P0.5c slice **approved** on 2026-12-24 with API-13…API-19, [strategy §8.12](delivery-phase-strategy.md)) |
 | Date | 2026-12-24 |
 | Staging | Written **in slices** (DC-14; PO decision Q-02 of 2026-12-22, [strategy §8.5](delivery-phase-strategy.md)). Each sub-step's slice is approved at the start of that sub-step and before its code. The full endpoint catalog for P0.5 is in [P0.5 plan §3.2](phase-reports/P0.5-plan.md) |
 | Baseline | [03 FRS](03-functional-requirements.md) §2 (exception catalog) · [05 role and permission matrix](05-role-permission-matrix.md) · [08](08-system-architecture.md) §6, §12.4 · [ADR-003](architecture-decisions/ADR-003-data-access-and-authorization.md) · [ADR-006](architecture-decisions/ADR-006-authentication-and-sessions.md) · [09](09-database-design.md) |
@@ -356,6 +356,7 @@ A role is `{ "role": "WH", "scope": { "level": "W", "warehouseId": "…" } }`. `
 | Changing your own roles, Owners included (AZ-10) | `403 SELF_ROLE_ASSIGNMENT_PROHIBITED` |
 | Removing or disabling the last ACTIVE Owner | `409 LAST_OWNER` |
 | Administrator acting on an Owner role; disabling or enabling an Administrator | `403 FORBIDDEN` |
+| Administrator removing the Owner or Administrator role from someone (05 footnote ³, v1.2) | `403 FORBIDDEN`, recorded as `authz.permission_denied` |
 | Role not allowed at that scope level | `422 VALIDATION_FAILED` (`roles.N.scope.level`) |
 | Unit unknown in this tenant | `404 NOT_FOUND` |
 | Address already a user (also a disabled one: enable them) or already invited | `422 VALIDATION_FAILED` (`email` `already_member` / `already_invited`) |
