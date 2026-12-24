@@ -8,6 +8,7 @@ import {
   checkVersion,
   decodeCursor,
   encodeCursor,
+  TargetForbidden,
   TargetNotFound,
 } from '../tenancy/management.js';
 import { type Authorizer, loadAuthorizer } from './authorization.js';
@@ -218,7 +219,12 @@ export async function setRoles(
   if (removed.some(isOwnerRole) && !(await anotherOwnerExists(tx, id))) {
     throw new AppError('LAST_OWNER');
   }
-  if ([...added, ...removed].some(isOwnerRole)) need(authz, 'tenant.owner.manage');
+  // Only Owners take the Owner or Administrator role from someone (05 footnote 3). The refused
+  // attempt is recorded.
+  if (removed.some(isPrivileged) && !authz.holds('tenant.owner.manage')) {
+    throw new TargetForbidden('membership', id, 'tenant.owner.manage');
+  }
+  if (added.some(isOwnerRole)) need(authz, 'tenant.owner.manage');
 
   for (const r of removed) await removeAssignment(tx, caller.actor, caller.ctx, r);
   for (const r of added) {

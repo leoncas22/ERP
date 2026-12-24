@@ -125,6 +125,7 @@ export const id: Catalog = {
     loadMore: 'Tampilkan lagi',
     roles: 'Peran dan akses',
     rolesHint: 'Setiap peran berlaku untuk satu bagian organisasi dan semua yang di bawahnya.',
+    adminLocked: 'Hanya Owner yang dapat mencabut peran Administrator.',
     role: 'Peran',
     level: 'Akses ke',
     unit: 'Unit organisasi',

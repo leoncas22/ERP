@@ -13,6 +13,7 @@ import { isUuid } from '../kernel/identity.js';
 import {
   assertTenantWritable,
   type Caller,
+  TargetForbidden,
   TargetNotFound,
   type TargetKind,
 } from './management.js';
@@ -21,15 +22,20 @@ import {
  * Shared HTTP plumbing for organization reads and commands (10 §1, §4).
  */
 
-/** Allow-list for the denied-access event: the target type and id live in their own columns. */
+/**
+ * Allow-list for the denied-access events: the target type and id live in their own columns;
+ * a 403 also names the permission that was missing.
+ */
+const denied = (entityType: string) =>
+  defineAuditPolicy({ entityType, metadata: { permission: { classification: 'INTERNAL' } } });
 const DENIED_POLICIES: Record<TargetKind, ReturnType<typeof defineAuditPolicy>> = {
-  company: defineAuditPolicy({ entityType: 'tenancy.company', metadata: {} }),
-  branch: defineAuditPolicy({ entityType: 'tenancy.branch', metadata: {} }),
-  business_unit: defineAuditPolicy({ entityType: 'tenancy.business_unit', metadata: {} }),
-  warehouse: defineAuditPolicy({ entityType: 'tenancy.warehouse', metadata: {} }),
-  tax_location: defineAuditPolicy({ entityType: 'tenancy.tax_business_location', metadata: {} }),
-  membership: defineAuditPolicy({ entityType: 'iam.membership', metadata: {} }),
-  invitation: defineAuditPolicy({ entityType: 'iam.invitation', metadata: {} }),
+  company: denied('tenancy.company'),
+  branch: denied('tenancy.branch'),
+  business_unit: denied('tenancy.business_unit'),
+  warehouse: denied('tenancy.warehouse'),
+  tax_location: denied('tenancy.tax_business_location'),
+  membership: denied('iam.membership'),
+  invitation: denied('iam.invitation'),
 };
 
 export interface OrgRouteDeps {
@@ -66,24 +72,33 @@ export function pathId(req: FastifyRequest): string {
 }
 
 /**
- * Records an out-of-scope or unknown target (API-02, BT-01) on its own connection: the
- * request's transaction is rolled back, so the record must not depend on it.
+ * Records a refused access on its own connection: the request's transaction is rolled back,
+ * so the record must not depend on it.
  */
+async function recordDenied(
+  deps: OrgRouteDeps,
+  req: FastifyRequest,
+  kind: TargetKind,
+  event: { action: string; subjectId: string; metadata?: Record<string, unknown> },
+): Promise<void> {
+  const session = requireSession(req);
+  await recordSecurityEvent(
+    deps.db,
+    { type: 'user', id: session.identityId },
+    requestMeta(req),
+    { ...event, outcome: 'failure', tenantId: session.activeTenantId },
+    DENIED_POLICIES[kind],
+  );
+}
+
+/** An out-of-scope or unknown target (API-02, BT-01): recorded, then answered 404. */
 export async function recordNotFound(
   deps: OrgRouteDeps,
   req: FastifyRequest,
   kind: TargetKind,
   targetId: string,
 ): Promise<never> {
-  const session = requireSession(req);
-  const tenantId = session.activeTenantId;
-  await recordSecurityEvent(
-    deps.db,
-    { type: 'user', id: session.identityId },
-    requestMeta(req),
-    { action: 'authz.target_not_found', outcome: 'failure', subjectId: targetId, tenantId },
-    DENIED_POLICIES[kind],
-  );
+  await recordDenied(deps, req, kind, { action: 'authz.target_not_found', subjectId: targetId });
   throw new AppError('NOT_FOUND');
 }
 
@@ -116,7 +131,7 @@ const IDEMPOTENCY_KEY = /^[\x21-\x7e]{1,200}$/;
 
 /**
  * Runs an organization command: tenant transaction, suspended-tenant check, optional
- * idempotency (create commands, API-03), database-error mapping, and the 404 record.
+ * idempotency (create commands, API-03), database-error mapping, and the denied-access record.
  */
 export async function command<T>(
   deps: OrgRouteDeps,
@@ -165,6 +180,13 @@ export async function command<T>(
   } catch (error) {
     if (error instanceof TargetNotFound)
       return recordNotFound(deps, req, error.kind, error.targetId);
+    if (error instanceof TargetForbidden) {
+      await recordDenied(deps, req, error.kind, {
+        action: 'authz.permission_denied',
+        subjectId: error.targetId,
+        metadata: { permission: error.permission },
+      });
+    }
     throw mapDatabaseError(error);
   }
 }

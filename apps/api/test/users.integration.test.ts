@@ -156,6 +156,7 @@ describe.skipIf(!it_db)('users and invitations (real PostgreSQL and worker)', ()
   });
   const accept = (b: Browser, token: string, body: object = { account: account() }) =>
     b.post('/api/v1/auth/invitations/accept', { token, ...body });
+  const scoped = (roles: unknown[]) => roles as { role: TenantRole; scope: ScopeRef }[];
   const wh = (o: Org) => [{ role: 'WH', scope: { level: 'W', warehouseId: o.warehouse } }];
 
   async function members(b: Browser): Promise<Member[]> {
@@ -647,6 +648,57 @@ describe.skipIf(!it_db)('users and invitations (real PostgreSQL and worker)', ()
       // Within its own limits the Administrator works normally.
       expect((await put(taB, staff, 1, adminRole)).statusCode).toBe(200);
       expect((await put(o.b, second, 1, [])).statusCode).toBe(200);
+    });
+
+    it('only an Owner removes the Administrator role; the refused attempt is recorded (N-1)', async () => {
+      const o = await newTenant();
+      const ta = await p.member(o.id, adminRole);
+      const other = await p.member(o.id, [...adminRole, ...scoped(wh(o))]);
+      const taB = await p.signIn(ta);
+      for (const roles of [[], wh(o), [{ role: 'AUD', scope: T }]]) {
+        const r = await put(taB, other, 1, roles);
+        expect(r.statusCode, r.body).toBe(403);
+        expect(errorCode(r)).toBe('FORBIDDEN');
+      }
+      expect(await find(o.b, other)).toMatchObject({ version: 1, roles: { length: 2 } });
+      const denied = await admin
+        .selectFrom('audit.security_events')
+        .select(['actor_id', 'outcome', 'target_type', 'context_tenant_id', 'metadata'])
+        .where('action', '=', 'authz.permission_denied')
+        .where('target_id', '=', other.membershipId)
+        .execute();
+      expect(denied).toHaveLength(3);
+      expect(denied[0]).toEqual({
+        actor_id: ta.identityId,
+        outcome: 'failure',
+        target_type: 'iam.membership',
+        context_tenant_id: o.id,
+        metadata: { permission: 'tenant.owner.manage' },
+      });
+      await work();
+      expect(mailTo(o.owner.email)).toHaveLength(0);
+
+      // An Owner can, and every Owner is told.
+      expect((await put(o.b, other, 1, wh(o))).json()).toMatchObject({
+        version: 2,
+        roles: [{ role: 'WH' }],
+      });
+      await work();
+      expect(mailTo(o.owner.email).map((m) => m.text)).toEqual([
+        expect.stringContaining('no longer has the role Tenant Administrator'),
+      ]);
+    });
+
+    it('an Administrator still changes every other role, also of another Administrator (N-1)', async () => {
+      const o = await newTenant();
+      const taB = await p.signIn(await p.member(o.id, adminRole));
+      const staff = await p.member(o.id, scoped(wh(o)));
+      expect((await put(taB, staff, 1, [])).json()).toMatchObject({ roles: [], version: 2 });
+      const other = await p.member(o.id, [...adminRole, ...scoped(wh(o))]);
+      expect((await put(taB, other, 1, adminRole)).json()).toMatchObject({
+        roles: [{ role: 'TA' }],
+        version: 2,
+      });
     });
 
     it('two Owners removing each other at once leave one Owner', async () => {

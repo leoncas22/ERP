@@ -81,12 +81,17 @@ describe('user administration helpers', () => {
       roles: [{ role, scope: { level: 'T' as const } }],
       ...extra,
     });
-    expect(memberActions(m('WH', { isSelf: true }), true)).toEqual({ roles: false, status: false });
-    expect(memberActions(m('TO'), false)).toEqual({ roles: false, status: false });
-    expect(memberActions(m('TA'), false)).toEqual({ roles: true, status: false });
-    expect(memberActions(m('TO'), true)).toEqual({ roles: true, status: true });
+    expect(memberActions(m('WH', { isSelf: true }), true)).toMatchObject({
+      roles: false,
+      status: false,
+    });
+    expect(memberActions(m('TO'), false)).toMatchObject({ roles: false, status: false });
+    expect(memberActions(m('TA'), false)).toEqual({ roles: true, keepsAdmin: true, status: false });
+    expect(memberActions(m('TA'), true)).toEqual({ roles: true, keepsAdmin: false, status: true });
+    expect(memberActions(m('TO'), true)).toMatchObject({ roles: true, status: true });
     expect(memberActions(m('WH', { status: 'DISABLED' }), false)).toEqual({
       roles: false,
+      keepsAdmin: false,
       status: true,
     });
   });

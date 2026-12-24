@@ -114,6 +114,8 @@ export function memberActions(m: Pick<Member, 'isSelf' | 'status' | 'roles'>, is
   const has = (r: RoleCode) => m.roles.some((x) => x.role === r);
   return {
     roles: !m.isSelf && m.status === 'ACTIVE' && (isOwner || !has('TO')),
+    /** The other roles of an Administrator can change; the Administrator role itself stays. */
+    keepsAdmin: !isOwner && has('TA'),
     status: !m.isSelf && (isOwner || !(has('TO') || has('TA'))),
   };
 }

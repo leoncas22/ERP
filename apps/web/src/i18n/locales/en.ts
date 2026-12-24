@@ -121,6 +121,7 @@ export const en = {
     loadMore: 'Show more',
     roles: 'Roles and access',
     rolesHint: 'Each role applies to one part of the organization and everything below it.',
+    adminLocked: 'Only an Owner can remove the Administrator role.',
     role: 'Role',
     level: 'Access to',
     unit: 'Unit',

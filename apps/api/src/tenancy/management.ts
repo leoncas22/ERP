@@ -77,6 +77,20 @@ export class TargetNotFound extends AppError {
   }
 }
 
+/**
+ * A refused command that is itself worth a record: the route answers 403 and records
+ * `authz.permission_denied` with the permission that was missing.
+ */
+export class TargetForbidden extends AppError {
+  constructor(
+    readonly kind: TargetKind,
+    readonly targetId: string,
+    readonly permission: PermissionCode,
+  ) {
+    super('FORBIDDEN');
+  }
+}
+
 export interface Caller {
   actor: Actor;
   ctx: AuditRequestContext;

@@ -183,22 +183,28 @@ function RoleList(props: { roles: ScopedRole[]; units: OrgUnits }) {
 const selectClass =
   'mt-1 block w-full min-w-0 rounded border border-black/30 bg-white px-2 py-2 text-sm';
 
-/** Edits a list of roles with their scope. Owner is offered to Owners only. */
+/**
+ * Edits a list of roles with their scope. Owner is offered to Owners only; with `keepsAdmin`
+ * the Administrator role stays, because only an Owner can remove it.
+ */
 function RoleEditor(props: {
   rows: RoleRow[];
   onChange: (rows: RoleRow[]) => void;
   units: OrgUnits;
   isOwner: boolean;
+  keepsAdmin?: boolean;
 }) {
   const { t } = useTranslation();
   const { rows, units } = props;
   const roles = ROLE_CODES.filter((r) => r !== 'TO' || props.isOwner);
+  const locked = (r: RoleCode) => props.keepsAdmin === true && r === 'TA';
   const set = (i: number, patch: Partial<RoleRow>) =>
     props.onChange(rows.map((r, n) => (n === i ? adjustRow({ ...r, ...patch }, units) : r)));
   return (
     <fieldset className="space-y-3" data-testid="role-editor">
       <legend className="text-sm font-medium">{t('users.roles')}</legend>
       <p className="text-xs text-black/60">{t('users.rolesHint')}</p>
+      {props.keepsAdmin && <p className="text-xs text-black/60">{t('users.adminLocked')}</p>}
       {rows.map((row, i) => {
         const options = unitOptions(units, row.level);
         return (
@@ -212,9 +218,10 @@ function RoleEditor(props: {
                 className={selectClass}
                 data-testid={`role-${i}`}
                 value={row.role}
+                disabled={locked(row.role)}
                 onChange={(e) => set(i, { role: e.target.value as RoleCode })}
               >
-                {roles.map((r) => (
+                {(locked(row.role) ? roles : roles.filter((r) => !locked(r))).map((r) => (
                   <option key={r} value={r}>
                     {t(`roles.${r}`)}
                   </option>
@@ -257,14 +264,16 @@ function RoleEditor(props: {
                 </select>
               </label>
             )}
-            <button
-              type="button"
-              className={btn}
-              aria-label={t('users.removeRole', { role: t(`roles.${row.role}`) })}
-              onClick={() => props.onChange(rows.filter((_, n) => n !== i))}
-            >
-              {t('users.remove')}
-            </button>
+            {!locked(row.role) && (
+              <button
+                type="button"
+                className={btn}
+                aria-label={t('users.removeRole', { role: t(`roles.${row.role}`) })}
+                onClick={() => props.onChange(rows.filter((_, n) => n !== i))}
+              >
+                {t('users.remove')}
+              </button>
+            )}
           </div>
         );
       })}
@@ -438,7 +447,13 @@ function MemberRow(props: {
             void call('PUT', 'roles', { roles: rows.map(fromRow) }).then(() => undefined);
           }}
         >
-          <RoleEditor rows={rows} onChange={setRows} units={units} isOwner={isOwner} />
+          <RoleEditor
+            rows={rows}
+            onChange={setRows}
+            units={units}
+            isOwner={isOwner}
+            keepsAdmin={can.keepsAdmin}
+          />
           <div className="flex gap-2">
             <button type="submit" className={btnPrimary} disabled={busy} data-testid="save-roles">
               {busy ? t('auth.working') : t('users.saveRoles')}
