@@ -494,6 +494,7 @@ Effect on §7: FR-ORG-05 and FR-IAM-08 have left the P0.5 row; the approval matr
 - **Decisions DB-20…DB-27 and API-06…API-12 approved** as chosen in the report. **NIB is 13 digits**, confirmed (BPS/OSS validation).
 - Notes N-1…N-4 accepted. N-2 is carried out in P0.5c: organization setup moves to the Administration group together with user administration.
 - **P0.5c authorized** under §8.7, with the invitation values and rate limits of [P0.5 plan §4](phase-reports/P0.5-plan.md). A new security value is a stop condition.
+- **D-1 closed.** Docker works again. P0.5a and P0.5b passed the browser check through Caddy on Compose, and a second mutation round (45) ended with every mutation caught ([P0.5b report §5.3–5.4](phase-reports/P0.5b-report.md)).
 
 ---
 
