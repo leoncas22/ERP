@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { App, LanguageSwitch, type Page } from '../App';
 import { isLanguage, rememberLanguage } from '../i18n';
-import { takeInvitationToken } from '../users/users';
 import {
   api,
   loadSession,
@@ -12,10 +11,14 @@ import {
   type SessionInfo,
 } from './client';
 import { AcceptInvitation } from './Invitation';
+import { takeEmailedLink } from './links';
+import { NewPassword } from './PasswordReset';
 import { AuthFrame, Enroll, MfaChallenge, RecoveryCodes, SignIn, TenantPicker } from './screens';
 
 // Read once when the page loads, before anything renders; never written anywhere.
-const openedInvitation = takeInvitationToken(window.location, window.history);
+const openedLink = takeEmailedLink(window.location, window.history);
+const tokenOf = (kind: 'invitation' | 'password-reset') =>
+  openedLink?.kind === kind ? openedLink.token : null;
 
 /**
  * Authentication gate. The server-side session decides what is shown:
@@ -31,7 +34,8 @@ export function Root() {
   const [codes, setCodes] = useState<string[] | null>(null);
   const [view, setView] = useState<'shell' | 'enroll' | 'switch'>('shell');
   const [page, setPage] = useState<Page>('status');
-  const [invitation, setInvitation] = useState(openedInvitation);
+  const [invitation, setInvitation] = useState(() => tokenOf('invitation'));
+  const [reset, setReset] = useState(() => tokenOf('password-reset'));
   // Identity whose saved language has been applied; reset on sign-out.
   const languageAppliedFor = useRef<string | null>(null);
   // react-i18next hands out a new `i18n` reference when the language changes; reading it through
@@ -136,6 +140,17 @@ export function Root() {
             setView('shell');
           });
         }}
+      />
+    );
+  }
+  // Whoever is signed in here: a new password ends this session as well.
+  if (reset !== null) {
+    return (
+      <NewPassword
+        token={reset}
+        aside={aside}
+        onChanged={() => void reload()}
+        onDismiss={() => setReset(null)}
       />
     );
   }

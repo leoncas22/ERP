@@ -119,17 +119,3 @@ export function memberActions(m: Pick<Member, 'isSelf' | 'status' | 'roles'>, is
     status: !m.isSelf && (isOwner || !(has('TO') || has('TA'))),
   };
 }
-
-/**
- * The token of an invitation link (`/invitation#<token>`), removed from the address bar and
- * the browser history at once. It is kept in memory only.
- */
-export function takeInvitationToken(
-  location: Pick<Location, 'pathname' | 'hash'>,
-  history: Pick<History, 'replaceState'>,
-): string | null {
-  if (location.pathname !== '/invitation') return null;
-  const token = location.hash.slice(1);
-  history.replaceState(null, '', '/');
-  return token;
-}

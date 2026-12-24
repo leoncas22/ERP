@@ -2,7 +2,7 @@ import QRCode from 'qrcode';
 import { type FormEvent, type ReactNode, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, type Membership, type SessionInfo, type SessionState } from './client';
-import { ErrorBanner, Field, LinkButton, PrimaryButton } from './ui';
+import { ErrorBanner, Field, fieldError, LinkButton, PrimaryButton } from './ui';
 
 /**
  * Sign-in flow screens (FR-IAM-06/07, FR-MFA-01/02; UX-SEC-01/02). Each screen calls one API
@@ -71,6 +71,10 @@ export function SignIn(props: {
     () => api<{ state: SessionState }>('POST', '/api/v1/auth/sign-in', { email, password }),
     (r) => props.onState(r.state),
   );
+  const [forgot, setForgot] = useState(false);
+  if (forgot) {
+    return <ForgotPassword email={email} aside={props.aside} onBack={() => setForgot(false)} />;
+  }
   return (
     <AuthFrame
       title={props.title ?? t('auth.signInTitle')}
@@ -101,7 +105,71 @@ export function SignIn(props: {
           {busy ? t('auth.working') : t('auth.signIn')}
         </PrimaryButton>
       </form>
+      <p className="mt-4">
+        <LinkButton onClick={() => setForgot(true)} testId="forgot-password">
+          {t('reset.forgot')}
+        </LinkButton>
+      </p>
       {props.footer ?? <p className="mt-6 text-xs text-black/60">{t('auth.noAccountHint')}</p>}
+    </AuthFrame>
+  );
+}
+
+/**
+ * Asking for a reset link (P0.5d; FR-IAM-09). The answer never says whether the address has
+ * an account, and neither does this screen.
+ */
+export function ForgotPassword(props: { email?: string; aside: ReactNode; onBack: () => void }) {
+  const { t } = useTranslation();
+  const [email, setEmail] = useState(props.email ?? '');
+  const [sentTo, setSentTo] = useState<string | null>(null);
+  const { busy, error, submit } = useSubmit(
+    () => api('POST', '/api/v1/auth/password-reset/request', { email }),
+    () => setSentTo(email.trim()),
+  );
+  const back = (
+    <p className="mt-6">
+      <LinkButton onClick={props.onBack} testId="back-to-sign-in">
+        {t('reset.backToSignIn')}
+      </LinkButton>
+    </p>
+  );
+  if (sentTo !== null) {
+    return (
+      <AuthFrame title={t('reset.sentTitle')} aside={props.aside}>
+        <div role="status" data-testid="reset-sent">
+          <p className="break-words text-sm">{t('reset.sent', { email: sentTo })}</p>
+          <p className="mt-4 text-sm text-black/70">{t('reset.sentHint')}</p>
+        </div>
+        {back}
+      </AuthFrame>
+    );
+  }
+  return (
+    <AuthFrame
+      title={t('reset.requestTitle')}
+      subtitle={t('reset.requestSubtitle')}
+      aside={props.aside}
+    >
+      <form className="space-y-4" onSubmit={(e) => void submit(e)} noValidate>
+        <ErrorBanner error={error} />
+        <Field
+          label={t('auth.email')}
+          name="email"
+          type="email"
+          inputMode="email"
+          autoComplete="username"
+          maxLength={254}
+          value={email}
+          onChange={setEmail}
+          error={fieldError(error, 'email')}
+          autoFocus
+        />
+        <PrimaryButton busy={busy} testId="reset-send">
+          {busy ? t('auth.working') : t('reset.send')}
+        </PrimaryButton>
+      </form>
+      {back}
     </AuthFrame>
   );
 }

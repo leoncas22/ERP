@@ -1,13 +1,6 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { OrgUnits } from '../org/model';
-import {
-  adjustRow,
-  fromRow,
-  memberActions,
-  takeInvitationToken,
-  toRow,
-  unitOptions,
-} from './users';
+import { adjustRow, fromRow, memberActions, toRow, unitOptions } from './users';
 
 const unit = (id: string, status: 'ACTIVE' | 'INACTIVE' = 'ACTIVE') => ({
   id,
@@ -94,17 +87,5 @@ describe('user administration helpers', () => {
       keepsAdmin: false,
       status: true,
     });
-  });
-
-  it('takes the invitation token out of the address bar at once', () => {
-    const replaceState = vi.fn();
-    expect(
-      takeInvitationToken({ pathname: '/invitation', hash: '#link-token' }, { replaceState }),
-    ).toBe('link-token');
-    expect(replaceState).toHaveBeenCalledWith(null, '', '/');
-    expect(
-      takeInvitationToken({ pathname: '/', hash: '#link-token' }, { replaceState }),
-    ).toBeNull();
-    expect(replaceState).toHaveBeenCalledTimes(1);
   });
 });
