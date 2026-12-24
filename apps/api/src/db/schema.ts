@@ -248,11 +248,12 @@ export interface RoleAssignmentsTable {
   created_by: string | null;
 }
 
-/** EXPIRED is derived: an INVITED row past `expires_at` (0008). */
 export interface PasswordResetTokensTable {
   id: Generated<string>;
-  /** Null for a request that named an address without an account. */
-  identity_id: string | null;
+  /** The address as it was asked for; it may have no account. */
+  email: string;
+  /** Null until the worker has found the account and sends the link. */
+  identity_id: Nullable<string>;
   /** SHA-256 of the token in the email; null before sending and after use. */
   token_digest: Nullable<Buffer>;
   created_at: Generated<Date>;
@@ -260,6 +261,7 @@ export interface PasswordResetTokensTable {
   used_at: Nullable<Date>;
 }
 
+/** EXPIRED is derived: an INVITED row past `expires_at` (0008). */
 export type InvitationStatus = 'INVITED' | 'ACCEPTED' | 'REVOKED';
 
 export interface InvitationsTable {

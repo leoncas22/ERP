@@ -97,11 +97,11 @@ describe.skipIf(!it_db)('password reset and security emails (real PostgreSQL and
       .where('action', '=', action)
       .orderBy('occurred_at')
       .execute();
-  const rows = (identityId: string) =>
+  const rows = (email: string) =>
     admin
       .selectFrom('iam.password_reset_tokens')
-      .select(['id', 'token_digest', 'used_at'])
-      .where('identity_id', '=', identityId)
+      .select(['id', 'identity_id', 'token_digest', 'used_at'])
+      .where('email', '=', email)
       .execute();
   const code = (key: Buffer, offsetMs = 0) => totpCodeAt(key, now().getTime() + offsetMs);
 
@@ -181,7 +181,8 @@ describe.skipIf(!it_db)('password reset and security emails (real PostgreSQL and
       }
       expect(seen[0]).toMatchObject({ status: 204, body: '' });
       // The same statements in the same order: no work that only happens for real accounts.
-      expect(seen[0]!.sql.length).toBeGreaterThan(4);
+      expect(seen[0]!.sql.length).toBeGreaterThan(3);
+      expect(seen[0]!.sql.join()).not.toContain('identities');
       expect(seen[1]).toEqual(seen[0]);
       expect(seen[2]).toEqual(seen[0]);
 
@@ -189,31 +190,28 @@ describe.skipIf(!it_db)('password reset and security emails (real PostgreSQL and
       expect(subjects(known.email)).toEqual(['Reset your STOCKWISE password']);
       expect(box.to(unknown)).toEqual([]);
       expect(box.to(disabled.email)).toEqual([]);
-      // Requests without an account leave nothing behind.
-      const orphans = await admin
-        .selectFrom('iam.password_reset_tokens')
-        .select('id')
-        .where((eb) =>
-          eb.or([eb('identity_id', 'is', null), eb('identity_id', '=', disabled.identityId)]),
-        )
-        .execute();
-      expect(orphans).toEqual([]);
-      expect(await events(known.identityId, 'iam.password_reset.requested')).toMatchObject([
-        { outcome: 'success', actor_type: 'anonymous', metadata: {} },
+      // Requests without a usable account leave nothing behind.
+      const left = await admin.selectFrom('iam.password_reset_tokens').select('email').execute();
+      expect(left).toEqual([{ email: known.email }]);
+      // The request records only the masked address. What came of it is recorded by the worker
+      // under the same correlation id.
+      const trail = await sql<{ request: unknown; result: string; reason: string | null }>`
+        select json_build_object('outcome', q.outcome, 'target', q.target_id, 'meta', q.metadata)
+                 as request,
+               r.action as result, r.metadata ->> 'reason' as reason
+        from audit.security_events q
+        join audit.security_events r on r.correlation_id = q.correlation_id and r.id <> q.id
+        where q.action = 'iam.password_reset.requested' order by q.occurred_at`.execute(admin);
+      const request = {
+        outcome: 'success',
+        target: null,
+        meta: { attempted_email: '••••test' },
+      };
+      expect(trail.rows).toEqual([
+        { request, result: 'iam.notification.email_sent', reason: null },
+        { request, result: 'iam.password_reset.not_sent', reason: 'unknown_account' },
+        { request, result: 'iam.password_reset.not_sent', reason: 'unknown_account' },
       ]);
-      const refused = await admin
-        .selectFrom('audit.security_events')
-        .select(['outcome', 'metadata'])
-        .where('action', '=', 'iam.password_reset.requested')
-        .where('target_id', 'is', null)
-        .execute();
-      expect(refused).toHaveLength(2);
-      for (const e of refused) {
-        expect(e).toEqual({
-          outcome: 'failure',
-          metadata: { reason: 'unknown_account', attempted_email: '••••test' },
-        });
-      }
     });
 
     it("the email is in the person's language and says how long the link works (d-6)", async () => {
@@ -247,17 +245,15 @@ describe.skipIf(!it_db)('password reset and security emails (real PostgreSQL and
       const sent = box.to(person.email).length;
       expect(sent).toBeGreaterThanOrEqual(1);
       expect(sent).toBeLessThanOrEqual(3);
-      const trail = await events(person.identityId, 'iam.password_reset.requested');
-      expect(trail.map((e) => e.outcome)).toEqual([
-        'success',
-        'success',
-        'success',
-        'failure',
-        'failure',
-      ]);
-      expect(trail[4]!.metadata).toEqual({
+      const limited = await sql<{ metadata: unknown }>`
+        select metadata from audit.security_events
+        where action = 'iam.password_reset.requested' and outcome = 'failure'
+          and metadata ->> 'limiter' = 'passwordResetAccount'`.execute(admin);
+      expect(limited.rows).toHaveLength(4); // two for each address
+      expect(limited.rows[0]!.metadata).toEqual({
         reason: 'rate_limited',
         limiter: 'passwordResetAccount',
+        attempted_email: '••••test',
       });
       expect((await ask(person.email)).statusCode).toBe(204);
       await box.work();
@@ -357,7 +353,7 @@ describe.skipIf(!it_db)('password reset and security emails (real PostgreSQL and
       }
       // The link that had only expired for the shifted clock still works: nothing consumed it.
       expect((await complete(expired, `${NEW_PASSWORD} two`)).statusCode).toBe(204);
-      const kept = await rows(person.identityId);
+      const kept = await rows(person.email);
       expect(kept).toHaveLength(1);
       expect(kept[0]).toMatchObject({ token_digest: null });
       expect(kept[0]!.used_at).not.toBeNull();
@@ -432,6 +428,17 @@ describe.skipIf(!it_db)('password reset and security emails (real PostgreSQL and
       expect((await signIn(person.email, TEST_PASSWORD)).statusCode).toBe(200);
     });
 
+    it('a link dies when the address of the account changes', async () => {
+      const person = await p.member(A.id);
+      const token = await link(person.email);
+      await admin
+        .updateTable('iam.identities')
+        .set({ email: `moved-${person.email}` })
+        .where('id', '=', person.identityId)
+        .execute();
+      expect((await complete(token)).statusCode).toBe(410);
+    });
+
     it('a disabled account cannot use a link it already has', async () => {
       const person = await p.member(A.id);
       const token = await link(person.email);
@@ -479,8 +486,8 @@ describe.skipIf(!it_db)('password reset and security emails (real PostgreSQL and
     it('the token is only in the email: not in the database, jobs, audit, answers or logs', async () => {
       const person = await p.member(A.id);
       const asked = await ask(person.email);
-      const [row] = await rows(person.identityId);
-      expect(row!.token_digest).toBeNull();
+      const [row] = await rows(person.email);
+      expect(row).toMatchObject({ identity_id: null, token_digest: null });
       const queued = await sql<{ payload: unknown }>`
         select j.payload from ${sql.id(JOB_SCHEMA)}._private_jobs j
         where j.payload::text like ${`%${row!.id}%`}`.execute(admin);
@@ -559,7 +566,7 @@ describe.skipIf(!it_db)('password reset and security emails (real PostgreSQL and
         expect(f.last_error).not.toContain('#');
       }
       await sql`update iam.password_reset_tokens set expires_at = now() - interval '1 second'
-        where identity_id = ${late.identityId}`.execute(admin);
+        where email = ${late.email}`.execute(admin);
       await sql`update ${sql.id(JOB_SCHEMA)}._private_jobs set run_at = now()`.execute(admin);
       box.down = false;
       await box.work();
@@ -749,8 +756,8 @@ describe.skipIf(!it_db)('password reset and security emails (real PostgreSQL and
       expect((await enqueue(A.id)).jobId).toMatch(/^\d+$/);
     });
 
-    it('the runtime role cannot extend or reassign a link; the platform role sees nothing', async () => {
-      for (const column of ['expires_at = now()', 'identity_id = null', 'created_at = now()']) {
+    it('the runtime role cannot extend a link or move it to another address; the platform role sees nothing', async () => {
+      for (const column of ['expires_at = now()', "email = ''", 'created_at = now()']) {
         const r = await pgFailure(
           sql`update iam.password_reset_tokens set ${sql.raw(column)}`.execute(runtime),
         );
@@ -763,8 +770,8 @@ describe.skipIf(!it_db)('password reset and security emails (real PostgreSQL and
     it('the table refuses a link without an account and a digest on a used link', async () => {
       const insert = (v: { identity: string | null; used: boolean }) =>
         pgFailure(
-          sql`insert into iam.password_reset_tokens (identity_id, token_digest, expires_at, used_at)
-              values (${v.identity}, ${randomBytes(32)}, now(), ${v.used ? new Date() : null})`.execute(
+          sql`insert into iam.password_reset_tokens (email, identity_id, token_digest, expires_at, used_at)
+              values ('x@example.test', ${v.identity}, ${randomBytes(32)}, now(), ${v.used ? new Date() : null})`.execute(
             admin,
           ),
         );

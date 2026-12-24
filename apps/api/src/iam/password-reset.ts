@@ -1,5 +1,6 @@
 import type { Kysely, Transaction } from 'kysely';
 import type { Database } from '../db/schema.js';
+import type { Language } from '../i18n/index.js';
 import { hashToken, newOpaqueToken, OPAQUE_TOKEN } from './crypto.js';
 import { PASSWORD_RESET_LIFETIME_MS } from './policy.js';
 
@@ -13,70 +14,73 @@ import { PASSWORD_RESET_LIFETIME_MS } from './policy.js';
 
 type Tx = Transaction<Database>;
 
-/** Same statement with and without an account, so a request takes the same time (d-1). */
-export async function insertResetRequest(
-  tx: Tx,
-  identityId: string | null,
-  now: Date,
-): Promise<string> {
+/** Looks nothing up: a request does the same work with and without an account (d-1). */
+export async function insertResetRequest(tx: Tx, email: string, now: Date): Promise<string> {
   const row = await tx
     .insertInto('iam.password_reset_tokens')
-    .values({
-      identity_id: identityId,
-      expires_at: new Date(now.getTime() + PASSWORD_RESET_LIFETIME_MS),
-    })
+    .values({ email, expires_at: new Date(now.getTime() + PASSWORD_RESET_LIFETIME_MS) })
     .returning('id')
     .executeTakeFirstOrThrow();
   return row.id;
 }
 
-/** The person behind a request, locked; undefined when the account is not ACTIVE. */
-export function lockIdentity(tx: Tx, identityId: string) {
-  return tx
+const lockedIdentity = (tx: Tx) =>
+  tx
     .selectFrom('iam.identities')
     .select(['id', 'email', 'preferred_language'])
-    .where('id', '=', identityId)
     .where('status', '=', 'ACTIVE')
-    .forNoKeyUpdate()
-    .executeTakeFirst();
-}
+    .forNoKeyUpdate();
+
+export type IssuedReset =
+  | {
+      kind: 'issued';
+      person: { id: string; email: string; preferred_language: Language };
+      token: string;
+      expiresAt: Date;
+    }
+  /** Replaced by a newer request, expired, or a reset was completed meanwhile. */
+  | { kind: 'obsolete' }
+  | { kind: 'no_account' };
 
 /**
  * Creates the token of a request that is about to be emailed. Only the newest link of a
  * person works: older rows go, and a request that is no longer the newest sends nothing.
  */
-export async function issueResetToken(tx: Tx, requestId: string) {
+export async function issueResetToken(tx: Tx, requestId: string): Promise<IssuedReset> {
   const request = await tx
     .selectFrom('iam.password_reset_tokens')
-    .select('identity_id')
+    .select('email')
     .where('id', '=', requestId)
     .executeTakeFirst();
-  if (!request) return null; // replaced, or a reset was completed meanwhile
-  const person = request.identity_id ? await lockIdentity(tx, request.identity_id) : undefined;
+  if (!request) return { kind: 'obsolete' };
+  const { email } = request;
+  const person = await lockedIdentity(tx).where('email', '=', email).executeTakeFirst();
   if (!person) {
     await tx.deleteFrom('iam.password_reset_tokens').where('id', '=', requestId).execute();
-    return null;
+    return { kind: 'no_account' };
   }
   const newest = await tx
     .selectFrom('iam.password_reset_tokens')
     .select(['id', 'expires_at', 'used_at'])
-    .where('identity_id', '=', person.id)
+    .where('email', '=', email)
     .orderBy('created_at', 'desc')
     .orderBy('id', 'desc')
     .executeTakeFirst();
-  if (newest?.id !== requestId || newest.used_at || newest.expires_at <= new Date()) return null;
+  if (newest?.id !== requestId || newest.used_at || newest.expires_at <= new Date()) {
+    return { kind: 'obsolete' };
+  }
   await tx
     .deleteFrom('iam.password_reset_tokens')
-    .where('identity_id', '=', person.id)
+    .where('email', '=', email)
     .where('id', '<>', requestId)
     .execute();
   const token = newOpaqueToken();
   await tx
     .updateTable('iam.password_reset_tokens')
-    .set({ token_digest: hashToken(token) })
+    .set({ identity_id: person.id, token_digest: hashToken(token) })
     .where('id', '=', requestId)
     .execute();
-  return { person, token, expiresAt: newest.expires_at };
+  return { kind: 'issued', person, token, expiresAt: newest.expires_at };
 }
 
 /** The usable reset behind a token, or null: unknown, used, replaced and expired look alike. */
@@ -86,6 +90,7 @@ export async function findReset(db: Kysely<Database>, token: string, now: Date) 
     .selectFrom('iam.password_reset_tokens as r')
     .innerJoin('iam.identities as i', 'i.id', 'r.identity_id')
     .select(['r.id', 'i.id as identityId', 'i.email'])
+    .whereRef('i.email', '=', 'r.email') // not after the address of the account has changed
     .where('r.token_digest', '=', hashToken(token))
     .where('r.expires_at', '>', now)
     .where('i.status', '=', 'ACTIVE')
@@ -96,11 +101,12 @@ export async function findReset(db: Kysely<Database>, token: string, now: Date) 
 /** Uses a link exactly once; false when somebody else was first or it expired meanwhile. */
 export async function consumeReset(
   tx: Tx,
-  reset: { id: string; identityId: string },
+  reset: { id: string; identityId: string; email: string },
   token: string,
   now: Date,
 ): Promise<boolean> {
-  if (!(await lockIdentity(tx, reset.identityId))) return false;
+  const person = await lockedIdentity(tx).where('id', '=', reset.identityId).executeTakeFirst();
+  if (!person) return false;
   const used = await tx
     .updateTable('iam.password_reset_tokens')
     .set({ used_at: now, token_digest: null })
@@ -112,7 +118,7 @@ export async function consumeReset(
   if (!used) return false;
   await tx
     .deleteFrom('iam.password_reset_tokens')
-    .where('identity_id', '=', reset.identityId)
+    .where('email', '=', reset.email)
     .where('id', '<>', reset.id)
     .execute();
   return true;

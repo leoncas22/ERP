@@ -1,6 +1,6 @@
 import type { Transaction } from 'kysely';
 import { z } from 'zod';
-import { recordSecurityEvent } from '../audit/security-events.js';
+import { recordSecurityEvent, type SecurityEvent } from '../audit/security-events.js';
 import type { Database } from '../db/schema.js';
 import { defineSystemEffectJob, type SystemEffectJobContext } from '../jobs/define.js';
 import { enqueueForOwnTenant, enqueueSystemJob } from '../jobs/enqueue.js';
@@ -44,12 +44,28 @@ interface Prepared {
 export const passwordResetLink = (baseUrl: string, token: string) =>
   `${baseUrl}/password-reset#${token}`;
 
+const record = (ctx: SystemEffectJobContext, event: SecurityEvent) =>
+  recordSecurityEvent(
+    ctx.tx,
+    { type: 'service', id: SERVICE_IDENTITIES.jobRuntime },
+    { correlationId: ctx.correlationId },
+    event,
+  );
+
 async function preparePasswordReset(
-  { tx }: SystemEffectJobContext,
+  ctx: SystemEffectJobContext,
   requestId: string,
 ): Promise<Prepared | null> {
-  const issued = await issueResetToken(tx, requestId);
-  if (!issued) return null;
+  const issued = await issueResetToken(ctx.tx, requestId);
+  if (issued.kind === 'no_account') {
+    // The request itself could not say so; the correlation id leads to its address and IP.
+    await record(ctx, {
+      action: 'iam.password_reset.not_sent',
+      outcome: 'failure',
+      metadata: { reason: 'unknown_account' },
+    });
+  }
+  if (issued.kind !== 'issued') return null;
   const { person, token, expiresAt } = issued;
   return {
     identityId: person.id,
@@ -97,17 +113,12 @@ export const identityEmail = defineSystemEffectJob({
       : prepareSecurityNotice(ctx, data),
   perform: (services, prepared: Prepared) => services.mail.send(prepared.message(services.baseUrl)),
   async complete(ctx, data, prepared) {
-    await recordSecurityEvent(
-      ctx.tx,
-      { type: 'service', id: SERVICE_IDENTITIES.jobRuntime },
-      { correlationId: ctx.correlationId },
-      {
-        action: 'iam.notification.email_sent',
-        outcome: 'success',
-        subjectId: prepared.identityId,
-        metadata: { kind: data.kind === 'security' ? data.notice : data.kind },
-      },
-    );
+    await record(ctx, {
+      action: 'iam.notification.email_sent',
+      outcome: 'success',
+      subjectId: prepared.identityId,
+      metadata: { kind: data.kind === 'security' ? data.notice : data.kind },
+    });
   },
 });
 

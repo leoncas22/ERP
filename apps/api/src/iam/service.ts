@@ -458,29 +458,18 @@ export class AuthService {
   // ---- password reset (FR-IAM-09) --------------------------------------------------------
 
   /**
-   * Queues a reset link. The caller learns nothing: the answer is the same for an unknown or
-   * disabled account and past the per-address limit, and every case except the last runs the
-   * same statements, so neither the content nor the duration tells them apart (d-1).
+   * Queues a reset link. The account is not looked up here, but by the worker that sends the
+   * email: so the answer, the statements and the duration cannot depend on whether it exists
+   * (d-1). Past the per-address limit the answer is the same as well, and nothing is sent.
    */
   async requestPasswordReset(emailInput: string, meta: RequestMeta): Promise<void> {
     const email = normalizeEmail(emailInput);
     const action = 'iam.password_reset.requested';
     await this.take('passwordResetIp', [meta.ip ?? 'unknown'], meta, action);
-    const limited = await this.limiter.take('passwordResetAccount', email);
-    const identity = await this.db
-      .selectFrom('iam.identities')
-      .select('id')
-      .where('email', '=', email)
-      .where('status', '=', 'ACTIVE')
-      .executeTakeFirst();
-    const reason = limited.blocked
-      ? { reason: 'rate_limited', limiter: 'passwordResetAccount' }
-      : identity
-        ? {}
-        : { reason: 'unknown_account' };
+    const { blocked } = await this.limiter.take('passwordResetAccount', email);
     await this.db.transaction().execute(async (tx) => {
-      if (!limited.blocked) {
-        const requestId = await insertResetRequest(tx, identity?.id ?? null, this.now());
+      if (!blocked) {
+        const requestId = await insertResetRequest(tx, email, this.now());
         await enqueueSystemJob(
           tx,
           identityEmail,
@@ -490,9 +479,11 @@ export class AuthService {
       }
       await this.audit(tx, anonymous, meta, {
         action,
-        outcome: identity && !limited.blocked ? 'success' : 'failure',
-        subjectId: identity?.id ?? null,
-        metadata: { ...reason, ...(identity ? {} : { attempted_email: email }) }, // masked
+        outcome: blocked ? 'failure' : 'success',
+        metadata: {
+          attempted_email: email, // RESTRICTED: masked by the policy
+          ...(blocked ? { reason: 'rate_limited', limiter: 'passwordResetAccount' } : {}),
+        },
       });
     });
   }
